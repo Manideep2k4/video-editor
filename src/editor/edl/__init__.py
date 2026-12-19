@@ -3,6 +3,7 @@ from .patch import (
     DeleteRange,
     Patch,
     PatchError,
+    SetClipCrops,
     SetOutput,
     apply_patch,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "Output",
     "Patch",
     "PatchError",
+    "SetClipCrops",
     "SetOutput",
     "Source",
     "ValidationIssue",

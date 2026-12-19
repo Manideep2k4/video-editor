@@ -38,6 +38,47 @@ def probe_duration(path: str, ffprobe: str = "ffprobe") -> float:
     return float(json.loads(out)["format"]["duration"])
 
 
+def _norm(token: str) -> str:
+    return token.strip().lower().strip(".,!?;:\"'")
+
+
+def clean_words(words: list[Word]) -> list[Word]:
+    """Remove Whisper's looping hallucinations from a transcript.
+
+    - a token longer than 24 characters is junk, drop it
+    - the same word repeated more than 3 times in a row keeps only 3
+    - a 2-4 word phrase repeated 3+ times in a row keeps only 2 copies
+    """
+    words = [w for w in words if len(w.w) <= 24]
+
+    out: list[Word] = []
+    run = 0
+    for w in words:
+        if out and _norm(w.w) == _norm(out[-1].w):
+            run += 1
+            if run >= 3:
+                continue
+        else:
+            run = 0
+        out.append(w)
+
+    changed = True
+    while changed:
+        changed = False
+        for n in (4, 3, 2):
+            i = 0
+            while i + 3 * n <= len(out):
+                grams = [[_norm(x.w) for x in out[i + k * n : i + (k + 1) * n]] for k in range(3)]
+                if grams[0] == grams[1] == grams[2]:
+                    j = i + 2 * n
+                    while j + n <= len(out) and [_norm(x.w) for x in out[j : j + n]] == grams[0]:
+                        j += n
+                    del out[i + 2 * n : j]
+                    changed = True
+                i += 1
+    return out
+
+
 def detect_fillers(words: list[Word]) -> list[Filler]:
     fillers = []
     for w in words:
@@ -55,7 +96,7 @@ def build_index(
     use_vad: bool = False,
 ) -> MediaIndex:
     duration = probe_duration(path)
-    words = transcriber.transcribe(path) if transcriber else []
+    words = clean_words(transcriber.transcribe(path)) if transcriber else []
 
     if use_vad:
         from .silence import intersect_spans
@@ -76,3 +117,14 @@ def build_index(
         silences=silences,
         fillers=detect_fillers(words),
     )
+
+
+def transcript_gap(index: MediaIndex) -> tuple[float, float] | None:
+    """(last word end, seconds of sound after it) when the transcript seems to stop early."""
+    if not index.words:
+        return None
+    last = max(w.e for w in index.words)
+    sound = index.duration_s - last
+    for sp in index.silences:
+        sound -= max(0.0, min(sp.e, index.duration_s) - max(sp.s, last))
+    return (last, sound) if sound > 8.0 else None

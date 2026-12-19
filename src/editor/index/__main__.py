@@ -26,8 +26,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--language", default=None)
     parser.add_argument("--engine", default="local", choices=["local", "groq"],
                         help="local = faster-whisper on this PC; groq = hosted Whisper (free tier)")
+    parser.add_argument(
+        "--chunk-s", type=float, default=25.0,
+        help="groq engine: transcribe in pieces of about this many seconds, each detecting "
+        "its own language (0 = one request)",
+    )
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu if no NVIDIA GPU)")
     parser.add_argument("--vad", action="store_true", help="silences from speech detection")
+    parser.add_argument(
+        "--faces", action="store_true", help="find the speaker's face (for a face-aware crop)"
+    )
     parser.add_argument("-o", "--out", default=None)
     args = parser.parse_args(argv)
 
@@ -36,13 +44,29 @@ def main(argv: list[str] | None = None) -> int:
         from ..llm.dotenv import load_dotenv
 
         load_dotenv()
-        transcriber = GroqTranscriber(language=args.language)
+        transcriber = GroqTranscriber(language=args.language, chunk_s=args.chunk_s or None)
     elif args.asr:
         transcriber = FasterWhisperTranscriber(
             args.model, language=args.language, device=args.device
         )
     print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     index = build_index(args.source_id, args.video, transcriber, use_vad=args.vad)
+    from .pipeline import transcript_gap
+
+    gap = transcript_gap(index)
+    if gap:
+        print(
+            f"WARNING: the transcript stops at {gap[0]:.0f}s but there is about {gap[1]:.0f}s of "
+            "sound after it. Captions will be missing there. Try --language hi or --language te, "
+            "or a smaller --chunk-s.",
+            file=sys.stderr,
+        )
+    if args.faces:
+        from .faces import detect_faces
+
+        print("looking for faces...", file=sys.stderr)
+        index.faces = detect_faces(args.video)
+        print(f"faces found in {len(index.faces)} sampled frames", file=sys.stderr)
     text = index.model_dump_json(indent=2)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

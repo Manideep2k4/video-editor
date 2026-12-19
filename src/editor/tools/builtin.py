@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from ..edl import AddCaptions, DeleteRange, Patch, SetOutput
-from ..edl.schema import MIN_CLIP_S, AspectName, Caption
+from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetOutput
+from ..edl.schema import MIN_CLIP_S, AspectName, Caption, Crop
 from .registry import ToolContext, tool
 
 
@@ -60,6 +60,9 @@ class AddCaptionsParams(BaseModel):
     max_gap_s: float = Field(
         default=0.8, gt=0, description="Start a new caption after a pause this long."
     )
+    max_on_screen_s: float = Field(
+        default=4.0, gt=0, description="A caption never stays on screen longer than this."
+    )
 
 
 @tool(
@@ -78,7 +81,7 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
                     Caption(
                         source_id=idx.source_id,
                         start=group[0].s,
-                        end=group[-1].e,
+                        end=min(group[-1].e, group[0].s + p.max_on_screen_s),
                         text=" ".join(w.w for w in group),
                     )
                 )
@@ -97,13 +100,55 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
 
 class SetAspectParams(BaseModel):
     aspect: AspectName
+    follow_face: bool = Field(
+        default=True,
+        description="Keep the speaker's face in frame when cropping (needs face data in the index).",
+    )
+
+
+_RATIO = {"9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1.0}
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def _crop_for(clip, source, faces, target_ar: float):
+    """Crop window with the target aspect that keeps the face in frame, or None."""
+    if not (source.width and source.height):
+        return None
+    src_ar = source.width / source.height
+    if abs(src_ar - target_ar) / target_ar < 0.02:
+        return None  # already the right shape
+    inside = [f for f in faces if clip.start <= f.t < clip.end] or faces
+    cx = _median([f.cx for f in inside]) if inside else 0.5
+    cy = _median([f.cy for f in inside]) if inside else 0.5
+    if target_ar < src_ar:  # narrower than the source: slide a window sideways
+        w = target_ar / src_ar
+        return Crop(x=min(max(cx - w / 2, 0.0), 1 - w), y=0.0, w=w, h=1.0)
+    h = src_ar / target_ar  # wider than the source: slide a window up/down
+    return Crop(x=0.0, y=min(max(cy - h * 0.4, 0.0), 1 - h), w=1.0, h=h)
 
 
 @tool(
     "set_aspect",
-    "Set the output aspect ratio. 9:16 for reels, shorts, TikTok, stories or any vertical/port" \
-    "rait video; 1:1 for square posts; 16:9 for normal landscape. Uses a centered crop until subject tracking exists.",
+    "Set the output aspect ratio. 9:16 for reels, shorts, TikTok, stories or any vertical/portrait video; 1:1 for square posts; 16:9 for normal landscape. Crops around the speaker's face when face data exists, otherwise a centered crop.",
     SetAspectParams,
 )
 def set_aspect(ctx: ToolContext, p: SetAspectParams) -> Patch:
-    return Patch(ops=[SetOutput(aspect=p.aspect)], note=f"output set to {p.aspect}")
+    ops: list = [SetOutput(aspect=p.aspect)]
+    note = f"output set to {p.aspect}"
+    if p.follow_face:
+        crops = []
+        for clip in ctx.edl.clips:
+            source = next(s for s in ctx.edl.sources if s.id == clip.source_id)
+            idx = ctx.indexes.get(clip.source_id)
+            faces = idx.faces if idx else []
+            crops.append(_crop_for(clip, source, faces, _RATIO[p.aspect]))
+        if any(crops):
+            ops.append(SetClipCrops(crops=crops))
+            has_faces = any(i.faces for i in ctx.indexes.values())
+            note += " (cropped around the speaker)" if has_faces else " (no face data, centered crop)"
+    return Patch(ops=ops, note=note)

@@ -14,26 +14,31 @@ RESOLUTION = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
 
 
 def output_size(edl: Edl) -> tuple[int, int]:
-    """Frame size for the chosen aspect, never larger than the source.
+    """Frame size for the chosen aspect, never larger than the pixels actually available.
 
     Upscaling a small phone video to 1080x1920 adds no detail but multiplies the
     bits, which made edited files bigger than the originals.
     """
     full_w, full_h = RESOLUTION[edl.output.aspect]
-    known = [(s.width, s.height) for s in edl.sources if s.width and s.height]
-    if not known:
+    by_id = {s.id: s for s in edl.sources}
+    avail = []  # pixel size of each clip's visible region in its source
+    for c in edl.clips:
+        src = by_id.get(c.source_id)
+        if src and src.width and src.height:
+            cw, ch = (c.crop.w, c.crop.h) if c.crop else (1.0, 1.0)
+            avail.append((src.width * cw, src.height * ch))
+    if not avail:
         return full_w, full_h
-    long_edge = min(max(full_w, full_h), max(max(w, h) for w, h in known))
     if edl.output.aspect == "1:1":
-        side = min(1080, min(min(w, h) for w, h in known))
+        side = int(min(1080, max(min(w, h) for w, h in avail)))
         return side - side % 2, side - side % 2
-    ratio_w, ratio_h = (9, 16) if edl.output.aspect == "9:16" else (16, 9)
-    if ratio_h > ratio_w:  # portrait: the long edge is the height
-        height = long_edge
-        width = round(height * ratio_w / ratio_h)
+    long_edge = min(max(full_w, full_h), max(max(w, h) for w, h in avail))
+    if full_h > full_w:  # portrait: the long edge is the height
+        height = round(long_edge)
+        width = round(height * 9 / 16)
     else:
-        width = long_edge
-        height = round(width * ratio_h / ratio_w)
+        width = round(long_edge)
+        height = round(width * 9 / 16)
     return width - width % 2, height - height % 2
 
 
@@ -41,11 +46,39 @@ def _escape_filter_path(path: str) -> str:
     return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
 
 
+ASS_PLAY_RES_Y = 288  # libass scales SRT styles against a virtual 288-line screen
+
+
+def _caption_style(font: str | None) -> str:
+    """ASS style (in virtual-screen units): bold white text, dark outline, above the app UI zone."""
+    u = ASS_PLAY_RES_Y
+    style = [
+        f"FontSize={round(u * 0.050)}",
+        "Bold=1",
+        "BorderStyle=1",
+        "Outline=1",
+        "Shadow=0",
+        "Alignment=2",
+        f"MarginV={round(u * 0.16)}",
+        "PrimaryColour=&H00FFFFFF",
+        "OutlineColour=&H00000000",
+    ]
+    if font:
+        style.insert(0, f"FontName={font}")
+    return ",".join(style)
+
+
+def _fonts_arg(fonts_dir: str | None) -> str:
+    return f":fontsdir='{_escape_filter_path(fonts_dir)}'" if fonts_dir else ""
+
+
 def build_command(
     edl: Edl,
     output_path: str,
     *,
     srt_path: str | None = None,
+    caption_font: str | None = None,
+    fonts_dir: str | None = None,
     fps: int = 30,
     ffmpeg: str = "ffmpeg",
 ) -> list[str]:
@@ -96,7 +129,10 @@ def build_command(
 
     video_label = "[v]"
     if srt_path:
-        parts.append(f"[v]subtitles='{_escape_filter_path(srt_path)}'[vout]")
+        parts.append(
+            f"[v]subtitles='{_escape_filter_path(srt_path)}':original_size={width}x{height}"
+            f"{_fonts_arg(fonts_dir)}:force_style='{_caption_style(caption_font)}'[vout]"
+        )
         video_label = "[vout]"
 
     cmd += [

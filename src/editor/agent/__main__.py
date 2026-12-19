@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -80,10 +81,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--video", help="the source video file (needed with --render)")
     parser.add_argument("--render", metavar="OUT.mp4", help="render the edited video to this file")
     parser.add_argument(
-        "--burn-captions",
+        "--no-burn-captions",
         action="store_true",
-        help="burn captions into the video (the font must support your script, e.g. Telugu); "
-        "otherwise a .srt file is written next to the output",
+        help="write only the .srt file instead of burning captions into the picture",
+    )
+    parser.add_argument(
+        "--caption-font",
+        default=None,
+        help='font for burned captions; must cover your script (default: "Nirmala UI" on '
+        'Windows, which has Telugu and Hindi). Env: EDITOR_CAPTION_FONT',
     )
     parser.add_argument("--verbose", action="store_true", help="log raw model replies")
     args = parser.parse_args(argv)
@@ -145,11 +151,11 @@ def main(argv: list[str] | None = None) -> int:
         f"aspect {result.edl.output.aspect}"
     )
     if args.render:
-        return _render(result.edl, args.render, args.burn_captions)
+        return _render(result.edl, args.render, not args.no_burn_captions, args.caption_font)
     return 0
 
 
-def _render(edl, out: str, burn: bool) -> int:
+def _render(edl, out: str, burn: bool, font: str | None = None) -> int:
     import subprocess
 
     from ..render import build_command, to_srt
@@ -160,7 +166,12 @@ def _render(edl, out: str, burn: bool) -> int:
         Path(srt_path).write_text(to_srt(edl), encoding="utf-8")
         print(f"captions:      wrote {srt_path}")
     try:
-        cmd = build_command(edl, out, srt_path=srt_path if burn else None)
+        font = font or os.environ.get("EDITOR_CAPTION_FONT") or (
+            "Nirmala UI" if os.name == "nt" else None
+        )
+        cmd = build_command(
+            edl, out, srt_path=srt_path if burn else None, caption_font=font
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

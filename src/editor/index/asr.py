@@ -20,6 +20,7 @@ from .schema import Word
 VERBATIM_PROMPT = "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking."
 log = logging.getLogger(__name__)
 MIN_WORD_S = 0.02
+MAX_WORD_S = 1.5  # Whisper sometimes stretches a word over a long stretch of audio
 
 
 class FasterWhisperTranscriber:
@@ -80,6 +81,7 @@ class FasterWhisperTranscriber:
                 end = float(w.end)
                 if end <= start:
                     end = start + MIN_WORD_S
+                end = min(end, start + MAX_WORD_S)
                 words.append(Word(w=text, s=start, e=end))
         return words
 

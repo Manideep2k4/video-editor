@@ -25,6 +25,7 @@ from .schema import Word
 URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024  # free tier allows 25 MB
 MIN_WORD_S = 0.02
+MAX_WORD_S = 1.5  # Whisper sometimes stretches a word over a long stretch of audio
 USER_AGENT = "editor-agent/0.1 (+https://github.com/Manideep2k4/editor)"
 
 Transport = Callable[[str, dict, bytes, float], tuple[int, str]]
@@ -70,8 +71,35 @@ def parse_words(payload: dict) -> list[Word]:
         end = float(w["end"])
         if end <= start:
             end = start + MIN_WORD_S
+        end = min(end, start + MAX_WORD_S)
         words.append(Word(w=text, s=start, e=end))
     return words
+
+
+def plan_chunks(
+    duration_s: float, silences: list, chunk_s: float, *, before: float = 6.0, after: float = 4.0
+) -> list[tuple[float, float]]:
+    """Split [0, duration] into pieces of about `chunk_s`, cutting in the middle of a pause.
+
+    `silences` are Span-like objects with .s/.e. When no pause is near the target the
+    cut falls on the target itself.
+    """
+    if duration_s <= chunk_s * 1.2:
+        return [(0.0, duration_s)]
+    spans: list[tuple[float, float]] = []
+    start = 0.0
+    while duration_s - start > chunk_s * 1.2:
+        target = start + chunk_s
+        near = [
+            (sp.s + sp.e) / 2
+            for sp in silences
+            if target - before <= (sp.s + sp.e) / 2 <= target + after
+        ]
+        cut = min(near, key=lambda m: abs(m - target)) if near else target
+        spans.append((start, cut))
+        start = cut
+    spans.append((start, duration_s))
+    return spans
 
 
 class GroqTranscriber:
@@ -83,7 +111,9 @@ class GroqTranscriber:
         language: str | None = None,
         transport: Transport = _post,
         timeout: float = 300.0,
+        chunk_s: float | None = 25.0,
     ) -> None:
+        self.chunk_s = chunk_s
         self.api_key = api_key or os.environ.get("GROQ_API_KEY") or os.environ.get(
             "EDITOR_LLM_API_KEY"
         )
@@ -92,24 +122,50 @@ class GroqTranscriber:
         self._transport = transport
         self._timeout = timeout
 
-    def _extract_audio(self, path: str, out: str) -> None:
-        subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "16000",
-             "-c:a", "flac", out],
-            check=True,
-        )
+    def _extract_audio(
+        self, path: str, out: str, start: float | None = None, end: float | None = None
+    ) -> None:
+        cmd = ["ffmpeg", "-y", "-v", "error"]
+        if start is not None:
+            cmd += ["-ss", f"{start:.3f}"]
+        if end is not None:
+            cmd += ["-to", f"{end:.3f}"]
+        cmd += ["-i", path, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "flac", out]
+        if start is not None and end is not None:
+            # -ss before -i resets timestamps, so -to must become a duration
+            cmd[cmd.index("-to") + 1] = f"{end - start:.3f}"
+            cmd[cmd.index("-to")] = "-t"
+        subprocess.run(cmd, check=True)
+
+    def _chunks(self, path: str) -> list[tuple[float | None, float | None]]:
+        if not self.chunk_s:
+            return [(None, None)]
+        from .pipeline import probe_duration
+        from .silence import detect_silences
+
+        duration = probe_duration(path)
+        silences = detect_silences(path, duration, noise_db=-30.0, min_s=0.25)
+        return plan_chunks(duration, silences, self.chunk_s)  # type: ignore[return-value]
 
     def transcribe(self, path: str) -> list[Word]:
         if not self.api_key:
             raise LLMError("Groq transcription needs GROQ_API_KEY (put it in .env)")
+        words: list[Word] = []
         with tempfile.TemporaryDirectory() as tmp:
-            audio = str(Path(tmp) / "audio.flac")
-            self._extract_audio(path, audio)
-            data = Path(audio).read_bytes()
+            for n, (start, end) in enumerate(self._chunks(path)):
+                audio = str(Path(tmp) / f"chunk{n}.flac")
+                self._extract_audio(path, audio, start, end)
+                data = Path(audio).read_bytes()
+                offset = start or 0.0
+                for w in self._request(data):
+                    words.append(Word(w=w.w, s=w.s + offset, e=w.e + offset))
+        return words
+
+    def _request(self, data: bytes) -> list[Word]:
         if len(data) > MAX_UPLOAD_BYTES:
             raise LLMError(
-                f"audio is {len(data) / 1e6:.0f} MB, over Groq's free upload limit; "
-                "split the video into shorter parts first"
+                f"audio piece is {len(data) / 1e6:.0f} MB, over Groq's free upload limit; "
+                "use a smaller --chunk-s"
             )
         fields = [
             ("model", self.model),

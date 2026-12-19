@@ -11,7 +11,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Edl, Output
+from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Crop, Edl, Output
 from .validator import ValidationIssue, validate_edl
 
 
@@ -41,8 +41,15 @@ class SetOutput(BaseModel):
     aspect: AspectName
 
 
+class SetClipCrops(BaseModel):
+    """Crop window for every clip, in timeline order (None = no crop)."""
+
+    op: Literal["set_clip_crops"] = "set_clip_crops"
+    crops: list[Crop | None]
+
+
 PatchOp = Annotated[
-    Union[DeleteRange, AddCaptions, SetOutput], Field(discriminator="op")
+    Union[DeleteRange, AddCaptions, SetOutput, SetClipCrops], Field(discriminator="op")
 ]
 
 
@@ -83,6 +90,17 @@ def apply_patch(edl: Edl, patch: Patch) -> Edl:
             new.captions = list(op.captions) if op.replace else new.captions + list(op.captions)
         elif isinstance(op, SetOutput):
             new.output = Output(aspect=op.aspect)
+        elif isinstance(op, SetClipCrops):
+            if len(op.crops) != len(new.clips):
+                raise PatchError(
+                    [
+                        ValidationIssue(
+                            code="crop_count",
+                            message=f"{len(op.crops)} crops for {len(new.clips)} clips",
+                        )
+                    ]
+                )
+            new.clips = [c.model_copy(update={"crop": cr}) for c, cr in zip(new.clips, op.crops)]
 
     # Clip ids are renumbered after every patch. Stable ids are a TODO.
     new.clips = [c.model_copy(update={"id": f"c{i}"}) for i, c in enumerate(new.clips, 1)]

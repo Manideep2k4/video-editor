@@ -28,6 +28,15 @@ class Shot(Span):
     caption: str | None = None  # filled lazily by a VLM, only when a tool needs it
 
 
+class Face(BaseModel):
+    """Largest face seen at time `t`; positions are fractions of the frame (0..1)."""
+
+    t: float = Field(ge=0)
+    cx: float = Field(ge=0, le=1)
+    cy: float = Field(ge=0, le=1)
+    size: float = Field(gt=0, le=1)  # face height / frame height
+
+
 class MediaIndex(BaseModel):
     source_id: str
     duration_s: float = Field(gt=0)
@@ -35,3 +44,4 @@ class MediaIndex(BaseModel):
     silences: list[Span] = Field(default_factory=list)
     fillers: list[Filler] = Field(default_factory=list)
     shots: list[Shot] = Field(default_factory=list)
+    faces: list[Face] = Field(default_factory=list)

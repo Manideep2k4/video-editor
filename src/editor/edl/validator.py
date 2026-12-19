@@ -85,6 +85,14 @@ def validate_edl(edl: Edl) -> list[ValidationIssue]:
                     path=path,
                 )
             )
+        if c.crop and (c.crop.x + c.crop.w > 1 + EPS or c.crop.y + c.crop.h > 1 + EPS):
+            issues.append(
+                ValidationIssue(
+                    code="crop_out_of_bounds",
+                    message=f"clip '{c.id}' crop window extends outside the frame",
+                    path=path,
+                )
+            )
         if not (MIN_SPEED - EPS <= c.speed <= MAX_SPEED + EPS):
             issues.append(
                 ValidationIssue(

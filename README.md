@@ -1,86 +1,56 @@
 # editor
 
-An agentic video editor: you describe the edit, an agent plans it, and the result is a validated, versioned edit decision list (EDL) that renders with ffmpeg.
+An agentic video editor. You describe the edit, an agent plans it, and the result is a validated, versioned timeline (EDL) that renders with ffmpeg.
 
-The core idea is that **the edit is a JSON timeline, not a video file.** The agent never touches video. It reads a text index of the footage, calls typed tools, and each tool returns a patch to the EDL. Rendering is a separate, last step.
+**The edit is a JSON timeline, not a video file.** The agent never touches video: it reads a text index of the footage, calls typed tools, and each tool returns a patch. Rendering is the last step.
 
-## Status
+## What works today (119 tests)
 
-Early scaffold. What works today, with tests:
+- **Index:** transcript (Groq hosted Whisper, free tier, handles Telugu + English; or local faster-whisper), silences (no speech *and* low energy), speaker face positions
+- **Planner:** free-tier LLMs (Groq, Gemini, OpenRouter `:free`, Ollama) with a keyword fallback
+- **Tools:** `cut_silence`, `remove_fillers`, `add_captions`, `set_aspect` (face-aware 9:16 / 1:1 / 16:9)
+- **Render:** one ffmpeg command, burned-in captions (Telugu-capable font), never upscales past the source, safe when a source has no audio
+- **Safety:** every patch is validated before it is saved; warns if an edit removes over half the video
 
-- EDL schema, validator and patch engine (`src/editor/edl`)
-- Media index schema and ffmpeg silence detection (`src/editor/index`)
-- Tools: `cut_silence`, `remove_fillers`, `add_captions`, `set_aspect` (`src/editor/tools`)
-- Speech-to-text with faster-whisper, VAD silences, and an index CLI (`src/editor/index`)
-- LLM planner on free-tier or local models (Gemini, Groq, OpenRouter `:free`, Ollama) with a keyword fallback; see `docs/LLM_PLANNER.md`
-- Agent loop with validation (`src/editor/agent`)
-- EDL to ffmpeg command, plus SRT captions mapped through the cuts (`src/editor/render`)
-- HTTP API with undo (`src/editor/api`)
-
-What does not exist yet: shot detection, subject tracking, the VLM verify step, a database, the job queue wiring, the frontend. Real Whisper and live LLM calls have not been run from the build environment; see the notes in `docs/LLM_PLANNER.md`. See `docs/ARCHITECTURE.md`.
-
-Build the index and try the planner on your machine:
+## Try it
 
 ```bash
-pip install -e ".[dev,asr]"
-python -m editor.index talk.mp4 --asr -o talk.index.json     # real transcript, silences, fillers
-export EDITOR_LLM_PROVIDER=groq GROQ_API_KEY=...             # or gemini, openrouter, ollama
-python -m editor.agent "cut the dead air and add captions" --index talk.index.json --verbose
+pip install -e ".[dev,asr,vision]"          # needs ffmpeg on PATH
+cp .env.example .env                        # add your free key; .env is git-ignored
 ```
 
-## Quick start
+`.env`:
+```
+EDITOR_LLM_PROVIDER=groq
+GROQ_API_KEY=...
+EDITOR_LLM_MODEL=openai/gpt-oss-120b
+```
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-pytest -q          # needs ffmpeg on PATH for the real-render test; it skips otherwise
-uvicorn editor.api.main:app --reload
+python -m editor.index clip.mp4 --source-id main --asr --engine groq --vad --faces -o clip.index.json
+python -m editor.agent "cut the dead air, add captions and make it a reel" \
+  --index clip.index.json --video clip.mp4 --render reel.mp4
 ```
 
-Try the API (the index is passed in by hand until the ASR step exists):
+Output: `reel.mp4` plus `reel.srt`. Add `--no-burn-captions` for the `.srt` only. The video must have a picture (audio-only files are rejected with a clear message).
 
-```bash
-curl -s localhost:8000/projects -H 'content-type: application/json' -d '{
-  "sources": [{"id": "v1", "path": "/data/talk.mp4", "duration_s": 60}],
-  "indexes": [{"source_id": "v1", "duration_s": 60,
-               "silences": [{"s": 10, "e": 14}]}]
-}'
+## Known limits
 
-curl -s localhost:8000/projects/<project_id>/chat \
-  -H 'content-type: application/json' -d '{"intent": "cut the dead air and make it a reel"}'
-```
+- Face detection is front-facing only (OpenCV); the crop uses the median face position per clip and does not track motion within a clip
+- `remove_fillers` only knows English "um/uh"; Whisper also tends to drop fillers
+- Groq free tier: about 25 MB of audio per upload and rate limits
+- Clip ids are renumbered after each edit; in-memory API store; no shot detection, UI, database or job queue yet
 
-## How a request flows
+## Next
 
-1. The browser sends an intent ("cut the dead air, add captions, make it vertical").
-2. The planner turns it into tool calls.
-3. Each tool reads the media index and returns a `Patch`.
-4. `apply_patch` applies it to a copy of the EDL and validates the result. Invalid patches are rejected, never saved.
-5. Every accepted patch is a new EDL version, so undo is free.
-6. A render worker turns the final EDL into one ffmpeg command.
+One-page upload UI, stable clip ids, smoother face tracking, evals on a labelled clip set.
 
 ## Layout
 
 ```
-src/editor/
-  edl/       schema, validator, patches (the source of truth)
-  index/     media index schema, silence detection, index builder
-  tools/     tool registry and built-in tools (return patches only)
-  agent/     planner interface, keyword planner, agent loop
-  render/    EDL to ffmpeg command, SRT captions
-  api/       FastAPI app (in-memory store for now)
-  worker/    Celery task stubs (not wired up)
-docs/        architecture and dependency license notes
+src/editor/  edl/ index/ tools/ agent/ llm/ render/ api/ worker/
+docs/        ARCHITECTURE.md, LLM_PLANNER.md, DEPENDENCY_LICENSES.md
 tests/       pytest suite
 ```
 
-## Conventions
-
-- All times are seconds in source time, ranges are half-open `[start, end)`.
-- Captions are anchored to source time, so cuts never desync them.
-- Tools are deterministic and never run ffmpeg. Only the render step produces video.
-- Record the license of every new dependency in `docs/DEPENDENCY_LICENSES.md` before building on it.
-
-## License
-
-None chosen yet. Add one before sharing the repo or taking contributions.
+Times are seconds in source time, ranges are half-open `[start, end)`.
