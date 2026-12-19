@@ -1,8 +1,11 @@
+from .asr import FasterWhisperTranscriber
 from .pipeline import Transcriber, build_index, detect_fillers
 from .schema import Filler, MediaIndex, Shot, Span, Word
 from .silence import detect_silences, parse_silencedetect
+from .vad import detect_silences_vad, detect_speech_spans, silences_from_speech
 
 __all__ = [
+    "FasterWhisperTranscriber",
     "Filler",
     "MediaIndex",
     "Shot",
@@ -12,5 +15,8 @@ __all__ = [
     "build_index",
     "detect_fillers",
     "detect_silences",
+    "detect_silences_vad",
+    "detect_speech_spans",
     "parse_silencedetect",
+    "silences_from_speech",
 ]

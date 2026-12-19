@@ -1,8 +1,33 @@
+import shutil
+import subprocess
+
 import pytest
 
 from editor.edl import Source, new_edl
 from editor.index import MediaIndex
 from editor.index.schema import Filler, Span, Word
+
+
+needs_ffmpeg = pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed"
+)
+
+
+@pytest.fixture
+def gapped_video(tmp_path):
+    """6 s test video whose audio is a tone, silent from 2 s to 4 s."""
+    path = tmp_path / "gapped.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=6",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=6,volume=0:enable='between(t,2,4)'",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return str(path)
 
 
 @pytest.fixture

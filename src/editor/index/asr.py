@@ -1,0 +1,81 @@
+"""Word-level speech recognition with faster-whisper (optional dependency).
+
+Install:  pip install -e ".[asr]"
+
+Whisper tends to clean up speech and drop fillers like "um". Seeding it with a
+prompt full of disfluencies is a commonly used way to make it keep them. That is
+a heuristic, not a guarantee: measure filler recall on your own labeled clips
+before trusting `remove_fillers`, and look at verbatim-focused models (for
+example CrisperWhisper, whose standard weights are non-commercial) if recall
+is too low.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .schema import Word
+
+VERBATIM_PROMPT = "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking."
+MIN_WORD_S = 0.02
+
+
+class FasterWhisperTranscriber:
+    """Implements the Transcriber protocol.
+
+    `model` can be injected (any object with a faster-whisper style
+    `transcribe`), which is how the tests run without downloading weights.
+    """
+
+    def __init__(
+        self,
+        model_size: str = "large-v3-turbo",
+        *,
+        device: str = "auto",
+        compute_type: str = "auto",
+        language: str | None = None,
+        keep_fillers: bool = True,
+        vad_filter: bool = True,
+        model: Any = None,
+    ) -> None:
+        self.model_size = model_size
+        self.device = device
+        self.compute_type = compute_type
+        self.language = language
+        self.keep_fillers = keep_fillers
+        self.vad_filter = vad_filter
+        self._model = model
+
+    def _load(self) -> Any:
+        if self._model is None:
+            try:
+                from faster_whisper import WhisperModel
+            except ImportError as exc:
+                raise RuntimeError(
+                    'faster-whisper is not installed: pip install -e ".[asr]"'
+                ) from exc
+            self._model = WhisperModel(
+                self.model_size, device=self.device, compute_type=self.compute_type
+            )
+        return self._model
+
+    def transcribe(self, path: str) -> list[Word]:
+        segments, _info = self._load().transcribe(
+            path,
+            word_timestamps=True,
+            vad_filter=self.vad_filter,
+            language=self.language,
+            initial_prompt=VERBATIM_PROMPT if self.keep_fillers else None,
+        )
+        words: list[Word] = []
+        for segment in segments:
+            for w in segment.words or []:
+                text = w.word.strip()
+                if not text:
+                    continue
+                start = max(0.0, float(w.start))
+                end = float(w.end)
+                if end <= start:
+                    end = start + MIN_WORD_S
+                words.append(Word(w=text, s=start, e=end))
+        return words
