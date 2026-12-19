@@ -101,7 +101,8 @@ class SetAspectParams(BaseModel):
 
 @tool(
     "set_aspect",
-    "Set the output aspect ratio (16:9, 9:16 or 1:1). Uses a centered crop until subject tracking exists.",
+    "Set the output aspect ratio. 9:16 for reels, shorts, TikTok, stories or any vertical/port" \
+    "rait video; 1:1 for square posts; 16:9 for normal landscape. Uses a centered crop until subject tracking exists.",
     SetAspectParams,
 )
 def set_aspect(ctx: ToolContext, p: SetAspectParams) -> Patch:

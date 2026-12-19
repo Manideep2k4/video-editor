@@ -58,9 +58,14 @@ def build_index(
     words = transcriber.transcribe(path) if transcriber else []
 
     if use_vad:
+        from .silence import intersect_spans
         from .vad import detect_silences_vad
 
-        silences = detect_silences_vad(path, duration)
+        # Dead air = no speech AND low energy. VAD alone calls singing, laughter and
+        # music "silence", which made a party video lose 95% of its length.
+        silences = intersect_spans(
+            detect_silences_vad(path, duration), detect_silences(path, duration, noise_db=-30.0)
+        )
     else:
         silences = detect_silences(path, duration)
 

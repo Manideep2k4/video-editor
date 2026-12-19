@@ -39,7 +39,7 @@ PRESETS: dict[str, Preset] = {
     "groq": Preset(
         "https://api.groq.com/openai/v1",
         "GROQ_API_KEY",
-        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-120b",
     ),
     "openrouter": Preset(
         "https://openrouter.ai/api/v1",

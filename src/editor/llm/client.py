@@ -84,7 +84,12 @@ class OpenAICompatClient:
 
     def chat(self, messages: list[dict], *, json_mode: bool = True) -> str:
         url = f"{self.base_url}/chat/completions"
-        headers = {"Content-Type": "application/json"}
+        # Cloudflare-fronted providers (Groq) answer 403 to the default Python-urllib agent.
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "editor-agent/0.1 (+https://github.com/Manideep2k4/editor)",
+        }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
 
@@ -116,7 +121,8 @@ class OpenAICompatClient:
                 raise LLMError(
                     f"{self.name}: authentication failed; check the API key "
                     f"(sent a key of {len(self._api_key or '')} characters starting "
-                    f"'{(self._api_key or '')[:4]}')"
+                    f"'{(self._api_key or '')[:4]}'). HTTP {status}, provider said: "
+                    f"{text.strip()[:200]}"
                 )
             if status == 404:
                 raise LLMError(

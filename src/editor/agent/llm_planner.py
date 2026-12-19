@@ -33,7 +33,7 @@ Reply with ONE JSON object and nothing else:
 
 Rules:
 - Use only the tools listed, and only the params each tool lists. Omit params to use their defaults.
-- Call a tool only if the request needs it. Do not add extra edits.
+- A request can have several parts (for example "cut the dead air and make it a reel"). Cover every part with the matching tool; do not stop after the first.
 - Tools run in the order you list them.
 - If the request is unclear, or cannot be done with these tools, return "calls": [] and put one short question or explanation in "clarification".
 - If no source in "media" has "has_transcript": true, do not call remove_fillers or add_captions. Say in "clarification" that a transcript is needed first.

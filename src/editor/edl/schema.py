@@ -28,6 +28,9 @@ class Source(BaseModel):
     path: str
     duration_s: float = Field(gt=0)
     fps: float = Field(default=30.0, gt=0)
+    width: int | None = None  # source pixels; the renderer never upscales past these
+    height: int | None = None
+    has_audio: bool = True  # False: the renderer inserts silence instead of failing
 
 
 class Crop(BaseModel):

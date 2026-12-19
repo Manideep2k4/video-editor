@@ -12,11 +12,13 @@ is too low.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .schema import Word
 
 VERBATIM_PROMPT = "Umm, let me think like, hmm... Okay, here's what I'm, like, thinking."
+log = logging.getLogger(__name__)
 MIN_WORD_S = 0.02
 
 
@@ -45,6 +47,7 @@ class FasterWhisperTranscriber:
         self.keep_fillers = keep_fillers
         self.vad_filter = vad_filter
         self._model = model
+        self._model_injected = model is not None
 
     def _load(self) -> Any:
         if self._model is None:
@@ -59,7 +62,7 @@ class FasterWhisperTranscriber:
             )
         return self._model
 
-    def transcribe(self, path: str) -> list[Word]:
+    def _run(self, path: str) -> list[Word]:
         segments, _info = self._load().transcribe(
             path,
             word_timestamps=True,
@@ -78,4 +81,18 @@ class FasterWhisperTranscriber:
                 if end <= start:
                     end = start + MIN_WORD_S
                 words.append(Word(w=text, s=start, e=end))
+        return words
+
+    def transcribe(self, path: str) -> list[Word]:
+        try:
+            words = self._run(path)
+        except RuntimeError as exc:
+            # "auto" picks the GPU when CUDA looks present, but the NVIDIA libraries
+            # (cublas/cudnn) are often missing. Fall back to CPU instead of crashing.
+            gpu_problem = any(k in str(exc).lower() for k in ("cublas", "cudnn", "cuda"))
+            if self.device != "auto" or not gpu_problem or self._model_injected:
+                raise
+            log.warning("GPU unavailable (%s); retrying on CPU", exc)
+            self.device, self.compute_type, self._model = "cpu", "int8", None
+            words = self._run(path)
         return words

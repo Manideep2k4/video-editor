@@ -43,10 +43,48 @@ def _demo_index() -> MediaIndex:
     )
 
 
+def _streams(path: str) -> tuple[bool, bool]:
+    """(has_video, has_audio) according to ffprobe."""
+    import subprocess
+
+    done = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
+        capture_output=True,
+        text=True,
+    )
+    kinds = set(done.stdout.split())
+    return "video" in kinds, "audio" in kinds
+
+
+def _dimensions(path: str) -> tuple[int | None, int | None]:
+    import subprocess
+
+    done = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height:stream_side_data=rotation", "-of", "json", path],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        stream = json.loads(done.stdout)["streams"][0]
+        w, h = int(stream["width"]), int(stream["height"])
+    except (ValueError, KeyError, IndexError):
+        return None, None
+    return w, h
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m editor.agent", description=__doc__)
     parser.add_argument("intent")
     parser.add_argument("--index", help="a MediaIndex JSON file (default: a built-in demo)")
+    parser.add_argument("--video", help="the source video file (needed with --render)")
+    parser.add_argument("--render", metavar="OUT.mp4", help="render the edited video to this file")
+    parser.add_argument(
+        "--burn-captions",
+        action="store_true",
+        help="burn captions into the video (the font must support your script, e.g. Telugu); "
+        "otherwise a .srt file is written next to the output",
+    )
     parser.add_argument("--verbose", action="store_true", help="log raw model replies")
     args = parser.parse_args(argv)
 
@@ -56,9 +94,31 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     index = (
-        MediaIndex(**json.loads(Path(args.index).read_text())) if args.index else _demo_index()
+        MediaIndex(**json.loads(Path(args.index).read_text(encoding="utf-8"))) if args.index else _demo_index()
     )
-    edl = new_edl([Source(id=index.source_id, path="demo.mp4", duration_s=index.duration_s)])
+    if args.render and not args.video:
+        print("error: --render needs --video <the source file>", file=sys.stderr)
+        return 2
+    has_video, has_audio = _streams(args.video) if args.video else (True, True)
+    if args.render and not has_video:
+        print(
+            f"error: {args.video} has no video stream (it is audio only), so there is no "
+            "picture to render. Use a real video file.",
+            file=sys.stderr,
+        )
+        return 2
+    edl = new_edl(
+        [
+            Source(
+                id=index.source_id,
+                path=args.video or "demo.mp4",
+                duration_s=index.duration_s,
+                has_audio=has_audio,
+                width=_dimensions(args.video)[0] if args.video else None,
+                height=_dimensions(args.video)[1] if args.video else None,
+            )
+        ]
+    )
 
     try:
         planner = make_planner()
@@ -68,6 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     result = run_agent(args.intent, edl, {index.source_id: index}, planner)
 
     print(f"planner:       {result.planner or planner.name}")
+    removed = 1 - result.edl.duration_s / edl.duration_s if edl.duration_s else 0
+    if removed > 0.5:
+        print(
+            f"WARNING:       this edit removes {removed:.0%} of the video. Check that the "
+            "silence detection is right for this audio (music, singing and noise count as sound)."
+        )
     if result.clarification:
         print(f"clarification: {result.clarification}")
     for step in result.steps:
@@ -78,6 +144,33 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(result.edl.clips)} clips, {len(result.edl.captions)} captions, "
         f"aspect {result.edl.output.aspect}"
     )
+    if args.render:
+        return _render(result.edl, args.render, args.burn_captions)
+    return 0
+
+
+def _render(edl, out: str, burn: bool) -> int:
+    import subprocess
+
+    from ..render import build_command, to_srt
+
+    srt_path = None
+    if edl.captions:
+        srt_path = str(Path(out).with_suffix(".srt"))
+        Path(srt_path).write_text(to_srt(edl), encoding="utf-8")
+        print(f"captions:      wrote {srt_path}")
+    try:
+        cmd = build_command(edl, out, srt_path=srt_path if burn else None)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print("rendering...")
+    done = subprocess.run(cmd, capture_output=True, text=True)
+    if done.returncode != 0:
+        lines = [ln for ln in done.stderr.splitlines() if ln.strip()]
+        print("ffmpeg failed:\n" + "\n".join(l[:300] for l in lines[:3] + ["..."] + lines[-3:]), file=sys.stderr)
+        return 1
+    print(f"rendered:      {out}")
     return 0
 
 

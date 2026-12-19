@@ -59,3 +59,19 @@ def detect_silences(
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg silencedetect failed: {proc.stderr[-500:]}")
     return parse_silencedetect(proc.stderr, duration_s)
+
+
+def intersect_spans(a: list[Span], b: list[Span], min_s: float = 0.4) -> list[Span]:
+    """Spans that are in both lists (kept only if at least `min_s` long)."""
+    out: list[Span] = []
+    i = j = 0
+    a, b = sorted(a, key=lambda x: x.s), sorted(b, key=lambda x: x.s)
+    while i < len(a) and j < len(b):
+        start, end = max(a[i].s, b[j].s), min(a[i].e, b[j].e)
+        if end - start >= min_s:
+            out.append(Span(s=start, e=end))
+        if a[i].e < b[j].e:
+            i += 1
+        else:
+            j += 1
+    return out
