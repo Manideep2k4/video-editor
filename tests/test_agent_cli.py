@@ -23,3 +23,18 @@ def test_cli_reports_a_clarification(capsys, monkeypatch):
     monkeypatch.delenv("EDITOR_LLM_PROVIDER", raising=False)
     main(["make it pop"])
     assert "clarification:" in capsys.readouterr().out
+
+
+def test_dotenv_is_parsed_and_loaded(tmp_path, monkeypatch):
+    from editor.llm.dotenv import load_dotenv, parse_dotenv
+
+    assert parse_dotenv('A=1\n# c\nB="two"\nexport C=3 # note\nD=\n') == {
+        "A": "1", "B": "two", "C": "3", "D": ""}
+    f = tmp_path / ".env"
+    f.write_text("\ufeffEDITOR_TEST_X=hello\nEDITOR_TEST_Y=\n", encoding="utf-8")
+    monkeypatch.setenv("EDITOR_TEST_Y", "keep")
+    assert load_dotenv(f) == f
+    import os
+    assert os.environ["EDITOR_TEST_X"] == "hello"
+    assert os.environ["EDITOR_TEST_Y"] == "keep"
+    monkeypatch.delenv("EDITOR_TEST_X")

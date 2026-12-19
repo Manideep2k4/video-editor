@@ -113,7 +113,11 @@ class OpenAICompatClient:
                 continue
 
             if status in (401, 403):
-                raise LLMError(f"{self.name}: authentication failed; check the API key")
+                raise LLMError(
+                    f"{self.name}: authentication failed; check the API key "
+                    f"(sent a key of {len(self._api_key or '')} characters starting "
+                    f"'{(self._api_key or '')[:4]}')"
+                )
             if status == 404:
                 raise LLMError(
                     f"{self.name}: model or endpoint not found; "

@@ -56,3 +56,7 @@ The running API reports the active planner at `GET /health`, and every `POST /pr
 - If no transcript exists, the model is told to ask for one instead of calling `add_captions` or `remove_fillers`.
 - Not built yet: feeding a rejected patch back to the model for a retry, importance scoring over the transcript ("make it 30 seconds"), and multi-turn context.
 - Live calls to Gemini, Groq and OpenRouter have not been run from the build environment, which has no access to them. The HTTP client is tested against a local server that mimics the API, and the planner is tested against fake model replies. Run the smoke test above once with your key to confirm your provider.
+
+## Using a .env file
+
+Copy `.env.example` to `.env` in the repo root (or the folder you run from), set `EDITOR_LLM_PROVIDER` and the matching key. It is loaded automatically and wins over stale shell variables. `.env` is git-ignored; never put real keys in `.env.example`.

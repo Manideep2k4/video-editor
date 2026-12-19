@@ -1,3 +1,6 @@
+import os
+
+os.environ["EDITOR_SKIP_DOTENV"] = "1"  # tests must not read a developer's real .env
 import shutil
 import subprocess
 

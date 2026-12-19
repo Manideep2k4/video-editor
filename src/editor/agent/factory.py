@@ -10,11 +10,14 @@ from __future__ import annotations
 from typing import Mapping
 
 from ..llm import client_from_env
+from ..llm.dotenv import load_dotenv
 from .llm_planner import FallbackPlanner, LLMPlanner
 from .planner import Planner, RuleBasedPlanner
 
 
 def make_planner(env: Mapping[str, str] | None = None) -> Planner:
+    if env is None:
+        load_dotenv()
     client = client_from_env(env)
     if client is None:
         return RuleBasedPlanner()
