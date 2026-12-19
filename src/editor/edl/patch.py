@@ -1,0 +1,94 @@
+"""Patches: the only way an edit changes.
+
+Tools return a Patch. apply_patch() applies it to a copy of the EDL, validates
+the result, and either returns the new version or raises PatchError. The
+original EDL is never mutated, which is what makes undo and diffs cheap.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field, model_validator
+
+from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Edl, Output
+from .validator import ValidationIssue, validate_edl
+
+
+class DeleteRange(BaseModel):
+    """Remove [start, end) of a source from every clip that uses it."""
+
+    op: Literal["delete_range"] = "delete_range"
+    source_id: str
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "DeleteRange":
+        if self.end <= self.start:
+            raise ValueError("end must be greater than start")
+        return self
+
+
+class AddCaptions(BaseModel):
+    op: Literal["add_captions"] = "add_captions"
+    captions: list[Caption]
+    replace: bool = False
+
+
+class SetOutput(BaseModel):
+    op: Literal["set_output"] = "set_output"
+    aspect: AspectName
+
+
+PatchOp = Annotated[
+    Union[DeleteRange, AddCaptions, SetOutput], Field(discriminator="op")
+]
+
+
+class Patch(BaseModel):
+    ops: list[PatchOp] = Field(default_factory=list)
+    note: str = ""
+
+
+class PatchError(Exception):
+    def __init__(self, issues: list[ValidationIssue]):
+        self.issues = issues
+        super().__init__("; ".join(f"{i.code}: {i.message}" for i in issues))
+
+
+def _delete_range(clips: list[Clip], op: DeleteRange) -> list[Clip]:
+    out: list[Clip] = []
+    for c in clips:
+        if c.source_id != op.source_id or op.end <= c.start or op.start >= c.end:
+            out.append(c)
+            continue
+        if op.start > c.start:
+            out.append(c.model_copy(update={"end": op.start}))
+        if op.end < c.end:
+            out.append(c.model_copy(update={"start": op.end}))
+    return [c for c in out if (c.end - c.start) >= MIN_CLIP_S]
+
+
+def apply_patch(edl: Edl, patch: Patch) -> Edl:
+    """Return a new, validated EDL. Raises PatchError if the result is invalid."""
+    if not patch.ops:
+        return edl.model_copy(deep=True)
+
+    new = edl.model_copy(deep=True)
+    for op in patch.ops:
+        if isinstance(op, DeleteRange):
+            new.clips = _delete_range(new.clips, op)
+        elif isinstance(op, AddCaptions):
+            new.captions = list(op.captions) if op.replace else new.captions + list(op.captions)
+        elif isinstance(op, SetOutput):
+            new.output = Output(aspect=op.aspect)
+
+    # Clip ids are renumbered after every patch. Stable ids are a TODO.
+    new.clips = [c.model_copy(update={"id": f"c{i}"}) for i, c in enumerate(new.clips, 1)]
+    new.version = edl.version + 1
+
+    issues = validate_edl(new)
+    if issues:
+        raise PatchError(issues)
+    return new

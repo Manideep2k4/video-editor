@@ -1,0 +1,41 @@
+"""Map source-time captions onto the edited timeline and write SRT."""
+
+from __future__ import annotations
+
+from ..edl import Edl
+
+
+def program_cues(edl: Edl) -> list[tuple[float, float, str]]:
+    """Captions in program time. A caption that spans a cut is split per clip."""
+    cues: list[tuple[float, float, str]] = []
+    offset = 0.0
+    for clip in edl.clips:
+        for cap in edl.captions:
+            if cap.source_id != clip.source_id:
+                continue
+            lo, hi = max(cap.start, clip.start), min(cap.end, clip.end)
+            if hi > lo:
+                cues.append(
+                    (
+                        offset + (lo - clip.start) / clip.speed,
+                        offset + (hi - clip.start) / clip.speed,
+                        cap.text,
+                    )
+                )
+        offset += clip.program_duration_s
+    return sorted(cues)
+
+
+def _ts(t: float) -> str:
+    ms = round(t * 1000)
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def to_srt(edl: Edl) -> str:
+    blocks = []
+    for i, (start, end, text) in enumerate(program_cues(edl), 1):
+        blocks.append(f"{i}\n{_ts(start)} --> {_ts(end)}\n{text}\n")
+    return "\n".join(blocks)

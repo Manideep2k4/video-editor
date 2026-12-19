@@ -1,0 +1,84 @@
+"""The EDL (edit decision list) is the single source of truth for an edit.
+
+The agent never touches video. It reads the media index, calls tools, and the
+tools return patches to this structure. Rendering turns a final EDL into a file.
+
+Conventions:
+- All times are seconds in SOURCE time.
+- Ranges are half-open: [start, end).
+- Clips play back-to-back in list order; program time is derived, not stored.
+- Captions are anchored to source time so cuts never desync them.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+MIN_CLIP_S = 0.04  # about one frame at 25 fps; shorter slivers are dropped
+MIN_SPEED = 0.5
+MAX_SPEED = 2.0
+
+AspectName = Literal["16:9", "9:16", "1:1"]
+
+
+class Source(BaseModel):
+    id: str
+    path: str
+    duration_s: float = Field(gt=0)
+    fps: float = Field(default=30.0, gt=0)
+
+
+class Crop(BaseModel):
+    """Normalized crop window inside the source frame (0..1)."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(gt=0, le=1)
+    h: float = Field(gt=0, le=1)
+
+
+class Clip(BaseModel):
+    id: str
+    source_id: str
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    speed: float = Field(default=1.0, gt=0)
+    crop: Crop | None = None
+
+    @property
+    def program_duration_s(self) -> float:
+        return (self.end - self.start) / self.speed
+
+
+class Caption(BaseModel):
+    source_id: str
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    text: str
+
+
+class Output(BaseModel):
+    aspect: AspectName = "16:9"
+
+
+class Edl(BaseModel):
+    version: int = 1
+    sources: list[Source]
+    clips: list[Clip]
+    captions: list[Caption] = Field(default_factory=list)
+    output: Output = Field(default_factory=Output)
+
+    @property
+    def duration_s(self) -> float:
+        return sum(c.program_duration_s for c in self.clips)
+
+
+def new_edl(sources: list[Source]) -> Edl:
+    """An untouched edit: each source played in full, in order."""
+    clips = [
+        Clip(id=f"c{i}", source_id=s.id, start=0.0, end=s.duration_s)
+        for i, s in enumerate(sources, start=1)
+    ]
+    return Edl(sources=sources, clips=clips)
