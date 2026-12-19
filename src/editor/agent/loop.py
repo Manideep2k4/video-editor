@@ -30,6 +30,7 @@ class AgentResult(BaseModel):
     edl: Edl
     steps: list[Step]
     clarification: str | None = None
+    planner: str = ""  # which planner produced the plan, for debugging
 
 
 def run_agent(
@@ -38,20 +39,22 @@ def run_agent(
     indexes: dict[str, MediaIndex],
     planner: Planner,
 ) -> AgentResult:
-    calls = planner.plan(intent, edl, indexes)
-    if not calls:
+    plan = planner.plan(intent, edl, indexes)
+    if not plan.calls:
         return AgentResult(
             edl=edl,
             steps=[],
-            clarification=(
+            clarification=plan.clarification
+            or (
                 "I could not map that to an edit. Try something like: cut the "
                 "silences, remove filler words, add captions, or make it vertical."
             ),
+            planner=plan.source,
         )
 
     current = edl
     steps: list[Step] = []
-    for call in calls:
+    for call in plan.calls:
         ctx = ToolContext(edl=current, indexes=indexes)
         try:
             patch = run_tool(call.name, call.params, ctx)
@@ -91,4 +94,6 @@ def run_agent(
             )
         )
 
-    return AgentResult(edl=current, steps=steps)
+    return AgentResult(
+        edl=current, steps=steps, clarification=plan.clarification, planner=plan.source
+    )

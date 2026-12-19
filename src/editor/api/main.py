@@ -11,12 +11,13 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from ..agent import AgentResult, RuleBasedPlanner, run_agent
+from ..agent import AgentResult, make_planner, run_agent
 from ..edl import Edl, Source, new_edl
 from ..index import MediaIndex
 
 app = FastAPI(title="editor", version="0.1.0")
-planner = RuleBasedPlanner()  # TODO: replace with an LLM planner
+# Keyword planner unless EDITOR_LLM_PROVIDER is set (see docs/LLM_PLANNER.md).
+planner = make_planner()
 
 
 @dataclass
@@ -46,7 +47,7 @@ def _get(project_id: str) -> Project:
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "planner": planner.name}
 
 
 @app.post("/projects")

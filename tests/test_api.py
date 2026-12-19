@@ -38,4 +38,4 @@ def test_unmappable_intent_does_not_change_the_edit(source, index):
 
 def test_missing_project_is_404():
     assert client.get("/projects/nope/edl").status_code == 404
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "planner": "rules"}

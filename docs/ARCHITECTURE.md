@@ -14,7 +14,7 @@ This gives us undo and diffs for free, lets us validate every change before a us
 | API (FastAPI) | Auth, projects, EDL versions, job enqueueing | in-memory prototype |
 | Job queue | Redis + Celery now, Temporal later; retries, progress events | stubs only |
 | Index worker (GPU) | ASR, shots, speakers, tracking, lazy VLM captions, embeddings | silence detection only |
-| Agent worker | Planner LLM, typed tools, patch validation, VLM verify | keyword planner + loop |
+| Agent worker | Planner LLM, typed tools, patch validation, VLM verify | LLM planner (free tiers) with keyword fallback, tools, loop; no VLM verify yet |
 | Render worker | ffmpeg for cuts and crops, Remotion for animated captions | ffmpeg command builder |
 | Stores | Postgres + pgvector (projects, EDL versions, index, embeddings), object storage (originals, proxies, renders) | not started |
 
@@ -39,6 +39,8 @@ Built once per upload and read by tools. Per source: words with timestamps, sile
 intent -> planner -> [tool calls] -> patch -> validate -> new EDL version
                                          \-> rejected (error recorded)
 ```
+
+Built: an LLM planner behind the `Planner` interface (`docs/LLM_PLANNER.md`), with output validated against the tool registry, one retry on invalid replies, and a keyword fallback.
 
 Planned, not built: feed rejected-patch errors back to the planner for one retry; render a preview and have a VLM check it against the intent; ask one clarifying question when the intent is ambiguous; trace every run (prompt, calls, patches, latency, cost).
 

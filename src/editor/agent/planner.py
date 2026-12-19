@@ -1,9 +1,8 @@
-"""Planners turn an intent into tool calls.
+"""Planner interface, the plan type, and the keyword planner.
 
-RuleBasedPlanner is a keyword stand-in so the whole loop runs end to end with no
-LLM. The real planner (LLMPlanner, not written yet) will use the same interface:
-send the intent, an index summary and tool_schemas() to a hosted model with
-structured outputs, and return validated ToolCalls.
+A planner turns an intent into a Plan: tool calls to run, or a clarification
+when it cannot (or should not) act. RuleBasedPlanner is the free, offline
+baseline and the fallback when an LLM is unavailable.
 """
 
 from __future__ import annotations
@@ -21,16 +20,26 @@ class ToolCall(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class Plan(BaseModel):
+    calls: list[ToolCall] = Field(default_factory=list)
+    clarification: str | None = None
+    source: str = ""  # which planner produced it, kept for debugging
+
+
 class Planner(Protocol):
+    name: str
+
     def plan(
         self, intent: str, edl: Edl, indexes: dict[str, MediaIndex]
-    ) -> list[ToolCall]: ...
+    ) -> Plan: ...
 
 
 class RuleBasedPlanner:
+    name = "rules"
+
     def plan(
         self, intent: str, edl: Edl, indexes: dict[str, MediaIndex]
-    ) -> list[ToolCall]:
+    ) -> Plan:
         text = intent.lower()
         calls: list[ToolCall] = []
 
@@ -44,4 +53,4 @@ class RuleBasedPlanner:
             calls.append(ToolCall(name="set_aspect", params={"aspect": "9:16"}))
         elif any(k in text for k in ("square", "1:1")):
             calls.append(ToolCall(name="set_aspect", params={"aspect": "1:1"}))
-        return calls
+        return Plan(calls=calls, source=self.name)

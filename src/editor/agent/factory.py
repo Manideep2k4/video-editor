@@ -1,0 +1,21 @@
+"""Pick the planner from the environment.
+
+No EDITOR_LLM_PROVIDER set: keyword planner only (free, offline).
+Provider set: LLM planner with the keyword planner as fallback.
+A bad configuration raises ConfigError at startup instead of failing later.
+"""
+
+from __future__ import annotations
+
+from typing import Mapping
+
+from ..llm import client_from_env
+from .llm_planner import FallbackPlanner, LLMPlanner
+from .planner import Planner, RuleBasedPlanner
+
+
+def make_planner(env: Mapping[str, str] | None = None) -> Planner:
+    client = client_from_env(env)
+    if client is None:
+        return RuleBasedPlanner()
+    return FallbackPlanner(LLMPlanner(client), RuleBasedPlanner())

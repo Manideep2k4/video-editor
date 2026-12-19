@@ -11,11 +11,22 @@ Early scaffold. What works today, with tests:
 - EDL schema, validator and patch engine (`src/editor/edl`)
 - Media index schema and ffmpeg silence detection (`src/editor/index`)
 - Tools: `cut_silence`, `remove_fillers`, `add_captions`, `set_aspect` (`src/editor/tools`)
-- Agent loop with a keyword planner standing in for an LLM (`src/editor/agent`)
+- Speech-to-text with faster-whisper, VAD silences, and an index CLI (`src/editor/index`)
+- LLM planner on free-tier or local models (Gemini, Groq, OpenRouter `:free`, Ollama) with a keyword fallback; see `docs/LLM_PLANNER.md`
+- Agent loop with validation (`src/editor/agent`)
 - EDL to ffmpeg command, plus SRT captions mapped through the cuts (`src/editor/render`)
 - HTTP API with undo (`src/editor/api`)
 
-What does not exist yet: ASR, shot detection, subject tracking, the LLM planner, the VLM verify step, a database, the job queue wiring, the frontend. See `docs/ARCHITECTURE.md`.
+What does not exist yet: shot detection, subject tracking, the VLM verify step, a database, the job queue wiring, the frontend. Real Whisper and live LLM calls have not been run from the build environment; see the notes in `docs/LLM_PLANNER.md`. See `docs/ARCHITECTURE.md`.
+
+Build the index and try the planner on your machine:
+
+```bash
+pip install -e ".[dev,asr]"
+python -m editor.index talk.mp4 --asr -o talk.index.json     # real transcript, silences, fillers
+export EDITOR_LLM_PROVIDER=groq GROQ_API_KEY=...             # or gemini, openrouter, ollama
+python -m editor.agent "cut the dead air and add captions" --index talk.index.json --verbose
+```
 
 ## Quick start
 
