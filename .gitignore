@@ -10,3 +10,5 @@ data/
 *.mp4
 *.mov
 *.wav
+evals/report.json
+evals/fixtures/*.srt

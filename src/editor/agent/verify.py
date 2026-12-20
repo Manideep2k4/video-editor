@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from ..edl import Edl
 from ..index import MediaIndex
+from ..preview import PreviewResult, inspect_preview
 
 # The user asked for a shorter video, so removing most of it is the point.
 _TRIM_INTENT = re.compile(
@@ -30,6 +31,29 @@ class Finding(BaseModel):
     severity: Literal["error", "warn"]
     code: str
     message: str
+
+
+PREVIEW_FINDING_CODES = {
+    "render_duration_mismatch",
+    "frozen_preview",
+    "black_frame",
+    "missing_audio",
+    "caption_out_of_range",
+}
+
+
+def preview_findings(
+    edl: Edl,
+    path: str,
+    *,
+    preview: PreviewResult | None = None,
+) -> list[Finding]:
+    """Turn cheap proxy-render checks into the same Finding type as check_edit."""
+    return [
+        Finding(**item)
+        for item in inspect_preview(edl, path, preview=preview)
+        if item["code"] in PREVIEW_FINDING_CODES
+    ]
 
 
 def check_edit(
@@ -87,7 +111,7 @@ def check_edit(
                     )
                 )
         if clip.crop:
-            faces = [f for f in idx.faces if clip.start <= f.t < clip.end]
+            faces = [f for f in idx.face_samples(clip.start, clip.end) if clip.start <= f.t < clip.end]
             if faces:
                 c = clip.crop
                 out = sum(
@@ -112,7 +136,9 @@ def score(findings: list[Finding]) -> tuple[int, int]:
 
 
 def feedback(findings: list[Finding]) -> str:
-    problems = "; ".join(f.message for f in findings if f.severity == "error")
+    errors = [f.message for f in findings if f.severity == "error"]
+    warnings = [f.message for f in findings if f.severity == "warn"][:3]
+    problems = "; ".join(errors + warnings)
     return (
         f"A previous attempt had these problems: {problems}. "
         "Plan again with different tools or parameters so the result matches the request."

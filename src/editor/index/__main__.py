@@ -37,6 +37,25 @@ def main(argv: list[str] | None = None) -> int:
         "--faces", action="store_true", help="find the speaker's face (for a face-aware crop)"
     )
     parser.add_argument(
+        "--face-detector", choices=["haar", "mediapipe"], default="haar",
+        help="face detector: bundled Haar (default) or optional MediaPipe",
+    )
+    parser.add_argument(
+        "--face-model", default=None, metavar="PATH",
+        help="local blaze_face_short_range.tflite for --face-detector mediapipe (no downloads)",
+    )
+    parser.add_argument(
+        "--face-confidence", type=float, default=0.5,
+        help="minimum MediaPipe detection confidence (default: 0.5)",
+    )
+    parser.add_argument(
+        "--face-fps", type=float, default=2.0, help="faces sampled per second (default: 2)",
+    )
+    parser.add_argument(
+        "--face-gap-s", type=float, default=1.25,
+        help="join face samples into a track across gaps up to this many seconds",
+    )
+    parser.add_argument(
         "--highlights", action="store_true",
         help="score the transcript for the best reel moments and main points (needs --asr and an LLM key)",
     )
@@ -48,7 +67,9 @@ def main(argv: list[str] | None = None) -> int:
         from ..llm.dotenv import load_dotenv
 
         load_dotenv()
-        transcriber = GroqTranscriber(language=args.language, chunk_s=args.chunk_s or None)
+        transcriber = GroqTranscriber(
+            language=args.language, chunk_s=args.chunk_s or None, max_attempts=4
+        )
     elif args.asr:
         transcriber = FasterWhisperTranscriber(
             args.model, language=args.language, device=args.device
@@ -66,11 +87,24 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     if args.faces:
-        from .faces import detect_faces
+        from .faces import analyze_faces
 
-        print("looking for faces...", file=sys.stderr)
-        index.faces = detect_faces(args.video)
-        print(f"faces found in {len(index.faces)} sampled frames", file=sys.stderr)
+        print(f"looking for faces with {args.face_detector}...", file=sys.stderr)
+        analysis = analyze_faces(
+            args.video,
+            detector=args.face_detector,
+            model_path=args.face_model,
+            min_confidence=args.face_confidence,
+            fps=args.face_fps,
+            max_gap_s=args.face_gap_s,
+        )
+        index.faces = analysis.faces
+        index.face_tracks = analysis.face_tracks
+        print(
+            f"faces found in {len(index.faces)} of {analysis.sampled_frames} sampled frames, "
+            f"{len(index.face_tracks)} tracks",
+            file=sys.stderr,
+        )
     if args.highlights:
         from ..llm import ConfigError, client_from_env
         from ..llm.dotenv import load_dotenv

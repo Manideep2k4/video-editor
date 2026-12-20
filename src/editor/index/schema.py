@@ -50,6 +50,19 @@ class Face(BaseModel):
     size: float = Field(gt=0, le=1)  # face height / frame height
 
 
+class FaceTrack(BaseModel):
+    """One subject followed across sampled frames; positions are frame fractions."""
+
+    id: int = Field(gt=0)
+    s: float = Field(ge=0)
+    e: float = Field(gt=0)
+    cx: float = Field(ge=0, le=1)
+    cy: float = Field(ge=0, le=1)
+    size: float = Field(gt=0, le=1)
+    samples: int = Field(gt=0)
+    points: list[Face] = Field(default_factory=list)
+
+
 class MediaIndex(BaseModel):
     source_id: str
     duration_s: float = Field(gt=0)
@@ -58,5 +71,24 @@ class MediaIndex(BaseModel):
     fillers: list[Filler] = Field(default_factory=list)
     shots: list[Shot] = Field(default_factory=list)
     faces: list[Face] = Field(default_factory=list)
+    face_tracks: list[FaceTrack] = Field(default_factory=list)
     highlights: list[Segment] = Field(default_factory=list)
     main_points: list[MainPoint] = Field(default_factory=list)
+
+    def face_samples(self, start: float, end: float) -> list[Face]:
+        """Face samples inside a source range, preferring tracked points.
+
+        Old index files have no `face_tracks`, so this falls back to the flat
+        `faces` list and then to every sample (the previous crop behaviour).
+        """
+        points = [
+            point
+            for track in self.face_tracks
+            for point in track.points
+            if start <= point.t < end
+        ]
+        if not points and self.face_tracks:
+            points = [point for track in self.face_tracks for point in track.points]
+        if not points:
+            points = [f for f in self.faces if start <= f.t < end]
+        return points or self.faces

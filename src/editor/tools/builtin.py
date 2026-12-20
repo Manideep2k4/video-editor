@@ -73,22 +73,32 @@ class AddCaptionsParams(BaseModel):
 )
 def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
     captions: list[Caption] = []
+    durations = {s.id: s.duration_s for s in ctx.edl.sources}
     for idx in ctx.indexes.values():
+        # ASR timestamps can run a few milliseconds past the media. The EDL
+        # validator rejects any caption beyond its source, so clamp at creation
+        # instead of losing every caption over one late word.
+        limit = durations.get(idx.source_id, idx.duration_s)
         group: list = []
 
         def flush() -> None:
-            if group:
+            if not group:
+                return
+            start = group[0].s
+            if start < limit:
                 captions.append(
                     Caption(
                         source_id=idx.source_id,
-                        start=group[0].s,
-                        end=min(group[-1].e, group[0].s + p.max_on_screen_s),
+                        start=start,
+                        end=min(group[-1].e, start + p.max_on_screen_s, limit),
                         text=" ".join(w.w for w in group),
                     )
                 )
-                group.clear()
+            group.clear()
 
         for w in idx.words:
+            if w.s >= limit:
+                continue
             if group and (len(group) >= p.max_words or w.s - group[-1].e > p.max_gap_s):
                 flush()
             group.append(w)
@@ -146,11 +156,11 @@ def set_aspect(ctx: ToolContext, p: SetAspectParams) -> Patch:
         for clip in ctx.edl.clips:
             source = next(s for s in ctx.edl.sources if s.id == clip.source_id)
             idx = ctx.indexes.get(clip.source_id)
-            faces = idx.faces if idx else []
+            faces = idx.face_samples(clip.start, clip.end) if idx else []
             crops.append(_crop_for(clip, source, faces, _RATIO[p.aspect]))
         if any(crops):
             ops.append(SetClipCrops(crops=crops))
-            has_faces = any(i.faces for i in ctx.indexes.values())
+            has_faces = any(i.faces or i.face_tracks for i in ctx.indexes.values())
             note += " (cropped around the speaker)" if has_faces else " (no face data, centered crop)"
     return Patch(ops=ops, note=note)
 
@@ -161,6 +171,33 @@ class SuggestReelParams(BaseModel):
     rank: int = Field(
         default=1, ge=1, le=5, description="1 = the best moment, 2 = the second best, and so on."
     )
+
+
+def _reel_windows(idx, p: SuggestReelParams) -> tuple[list, bool]:
+    """Find `rank` windows, relaxing the length only when no exact one exists.
+
+    Highlight segments end at sentence boundaries, so a request for exactly 45 s
+    often has no fitting window. Widen gradually and pick the closest length
+    rather than silently keeping the whole video.
+    """
+    target = (p.min_s + p.max_s) / 2
+    upper = max(p.min_s, p.max_s)
+    for tolerance in (0.0, 0.25, 0.5, 1.0):
+        lower_bound = max(1.0, p.min_s * (1 - tolerance))
+        upper_bound = upper * (1 + tolerance)
+        windows = best_windows(
+            idx.highlights,
+            min_s=lower_bound,
+            max_s=upper_bound,
+            target_s=target,
+            top_n=max(p.rank, 5),
+        )
+        near = [w for w in windows if lower_bound <= w.e - w.s <= upper_bound]
+        if len(near) >= p.rank:
+            if tolerance:
+                near.sort(key=lambda w: (abs((w.e - w.s) - target), -w.value))
+            return near[: p.rank], tolerance > 0
+    return [], False
 
 
 @tool(
@@ -177,10 +214,11 @@ def suggest_reel(ctx: ToolContext, p: SuggestReelParams) -> Patch:
                 f"{idx.source_id} has no highlight data. Run: python -m editor.index.highlights <index.json>"
             )
             continue
-        max_s = max(p.max_s, p.min_s)
-        windows = best_windows(idx.highlights, min_s=p.min_s, max_s=max_s, top_n=p.rank)
+        windows, relaxed = _reel_windows(idx, p)
         if len(windows) < p.rank:
-            notes.append(f"{idx.source_id}: only {len(windows)} separate moments of that length exist")
+            notes.append(
+                f"{idx.source_id}: no {p.min_s:g}-{p.max_s:g}s moment exists in the scored segments"
+            )
             continue
         w = windows[p.rank - 1]
         if w.s - 0.0 >= MIN_CLIP_S:
@@ -188,10 +226,10 @@ def suggest_reel(ctx: ToolContext, p: SuggestReelParams) -> Patch:
         if idx.duration_s - w.e >= MIN_CLIP_S:
             ops.append(DeleteRange(source_id=idx.source_id, start=w.e, end=idx.duration_s))
         why = w.segments[0].reason
-        notes.append(
-            f"kept {w.s:.0f}s to {w.e:.0f}s of {idx.source_id} ({w.e - w.s:.0f}s)"
-            + (f", opens with: {why}" if why else "")
-        )
+        note = f"kept {w.s:.0f}s to {w.e:.0f}s of {idx.source_id} ({w.e - w.s:.0f}s)"
+        if relaxed:
+            note += f", closest available to {p.min_s:g}s"
+        notes.append(note + (f", opens with: {why}" if why else ""))
     return Patch(ops=ops, note="; ".join(notes))
 
 

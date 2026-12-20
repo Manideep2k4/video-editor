@@ -1,6 +1,7 @@
 import pytest
 
-from editor.edl import AddCaptions, DeleteRange, SetOutput
+from editor.edl import AddCaptions, DeleteRange, SetOutput, apply_patch, validate_edl
+from editor.index.schema import Segment, Word
 from editor.tools import ToolContext, ToolError, run_tool, tool_schemas
 
 
@@ -35,9 +36,35 @@ def test_add_captions_groups_by_gap_and_word_count(edl, index):
     # "build" is split off by max_words, "this works" by the 5 second pause
 
 
+def test_add_captions_clamps_a_late_asr_word_to_the_source_duration(edl, index):
+    # The last Groq word can end a few ms after ffprobe's duration; the whole
+    # caption patch used to be rejected as out_of_range in that case.
+    index.words = [Word(w="late", s=19.95, e=20.05)]
+    patch = run_tool("add_captions", {}, ctx(edl, index))
+    caption = patch.ops[0].captions[0]
+    assert caption.end == pytest.approx(20.0)
+    assert validate_edl(apply_patch(edl, patch)) == []
+
+
+def test_add_captions_skips_words_that_start_after_the_source(edl, index):
+    index.words = [Word(w="gone", s=20.1, e=20.4), Word(w="kept", s=8.0, e=8.5)]
+    patch = run_tool("add_captions", {}, ctx(edl, index))
+    assert [c.text for c in patch.ops[0].captions] == ["kept"]
+
+
 def test_set_aspect(edl, index):
     patch = run_tool("set_aspect", {"aspect": "9:16"}, ctx(edl, index))
     assert isinstance(patch.ops[0], SetOutput)
+
+
+def test_suggest_reel_uses_closest_window_when_exact_length_is_missing(edl, index):
+    index.highlights = [
+        Segment(s=0.0, e=10.0, text="a strong opening", score=9.0),
+        Segment(s=10.0, e=20.0, text="a weaker ending", score=1.0),
+    ]
+    patch = run_tool("suggest_reel", {"min_s": 15, "max_s": 15}, ctx(edl, index))
+    assert [(o.start, o.end) for o in patch.ops] == [(10.0, 20.0)]
+    assert "closest available to 15s" in patch.note
 
 
 def test_bad_params_and_unknown_tool(edl, index):

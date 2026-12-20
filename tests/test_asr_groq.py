@@ -45,6 +45,21 @@ def test_errors_are_clear(status, msg):
         _t(lambda *a: (status, "nope")).transcribe("v.mp4")
 
 
+def test_rate_limit_is_retried_with_retry_after():
+    waits = []
+    calls = iter([
+        (429, {"Retry-After": "2"}, "slow down"),
+        (200, {}, json.dumps({"words": [{"word": "ok", "start": 0.0, "end": 0.2}]})),
+    ])
+
+    def transport(url, headers, body, timeout):
+        return next(calls)
+
+    t = _t(transport, max_attempts=2, sleep=waits.append)
+    assert [w.w for w in t.transcribe("v.mp4")] == ["ok"]
+    assert waits == [2.0]
+
+
 def test_missing_key(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("EDITOR_LLM_API_KEY", raising=False)

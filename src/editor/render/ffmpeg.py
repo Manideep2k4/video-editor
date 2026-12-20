@@ -81,11 +81,18 @@ def build_command(
     fonts_dir: str | None = None,
     fps: int = 30,
     ffmpeg: str = "ffmpeg",
+    max_long_edge: int | None = None,
+    preset: str = "veryfast",
+    crf: int = 23,
 ) -> list[str]:
     if not edl.clips:
         raise ValueError("cannot render an empty timeline")
 
     width, height = output_size(edl)
+    if max_long_edge and max(width, height) > max_long_edge:
+        scale = max_long_edge / max(width, height)
+        width = max(2, int(width * scale) // 2 * 2)
+        height = max(2, int(height * scale) // 2 * 2)
     index_of = {s.id: i for i, s in enumerate(edl.sources)}
 
     cmd = [ffmpeg, "-y"]
@@ -145,9 +152,9 @@ def build_command(
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        preset,
         "-crf",
-        "23",
+        str(crf),
         "-c:a",
         "aac",
         output_path,

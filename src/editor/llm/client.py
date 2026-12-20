@@ -118,11 +118,10 @@ class OpenAICompatClient:
                 continue
 
             if status in (401, 403):
+                # Never echo the key, its length or a prefix: logs and error reports travel.
                 raise LLMError(
-                    f"{self.name}: authentication failed; check the API key "
-                    f"(sent a key of {len(self._api_key or '')} characters starting "
-                    f"'{(self._api_key or '')[:4]}'). HTTP {status}, provider said: "
-                    f"{text.strip()[:200]}"
+                    f"{self.name}: authentication failed; check EDITOR_LLM_API_KEY in .env. "
+                    f"HTTP {status}, provider said: {text.strip()[:200]}"
                 )
             if status == 404:
                 raise LLMError(

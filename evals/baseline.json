@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "gaps",
+      "skipped": false,
+      "intent": "cut the dead air, remove fillers, add captions and make it vertical",
+      "planner": "rules",
+      "steps": [
+        {
+          "tool": "cut_silence",
+          "status": "applied",
+          "note": "cut 2 silent gaps of 0.6s or more"
+        },
+        {
+          "tool": "remove_fillers",
+          "status": "applied",
+          "note": "removed 1 filler words"
+        },
+        {
+          "tool": "add_captions",
+          "status": "applied",
+          "note": "added 3 captions"
+        },
+        {
+          "tool": "set_aspect",
+          "status": "applied",
+          "note": "output set to 9:16 (no face data, centered crop)"
+        }
+      ],
+      "findings": [
+        "clipped_word",
+        "clipped_word"
+      ],
+      "edl": {
+        "duration_s": 9.4,
+        "clips": 4,
+        "captions": 3,
+        "aspect": "9:16"
+      },
+      "render": {
+        "duration_s": 9.416667,
+        "width": 202,
+        "height": 358,
+        "has_audio": true,
+        "frozen_spans": [],
+        "black_spans": [],
+        "mean_volume_db": -24.4
+      },
+      "metrics": {
+        "speech_retention": 0.9756,
+        "silence_iou": 0.7375,
+        "filler_recall": 1.0,
+        "caption_coverage": 1.0,
+        "caption_edge_error_s": 0.0,
+        "aspect_correct": 1.0,
+        "validator_issues": 0,
+        "duration_error_s": 0.0167,
+        "render_sanity": 1.0,
+        "framing_score": 1.0,
+        "word_error_rate": 0.0
+      },
+      "failures": []
+    },
+    {
+      "id": "moving",
+      "skipped": false,
+      "intent": "make it vertical",
+      "planner": "rules",
+      "steps": [
+        {
+          "tool": "set_aspect",
+          "status": "applied",
+          "note": "output set to 9:16 (cropped around the speaker)"
+        }
+      ],
+      "findings": [],
+      "edl": {
+        "duration_s": 10.0,
+        "clips": 1,
+        "captions": 0,
+        "aspect": "9:16"
+      },
+      "render": {
+        "duration_s": 10.0,
+        "width": 202,
+        "height": 358,
+        "has_audio": true,
+        "frozen_spans": [],
+        "black_spans": [],
+        "mean_volume_db": -91.0
+      },
+      "metrics": {
+        "speech_retention": 1.0,
+        "silence_iou": 1.0,
+        "filler_recall": 1.0,
+        "caption_coverage": 1.0,
+        "caption_edge_error_s": 0.0,
+        "aspect_correct": 1.0,
+        "validator_issues": 0,
+        "duration_error_s": 0.0,
+        "render_sanity": 1.0,
+        "framing_score": 0.8,
+        "word_error_rate": null
+      },
+      "failures": []
+    }
+  ]
+}

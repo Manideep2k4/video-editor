@@ -23,6 +23,7 @@ from ..index.schema import Filler, Span, Word
 from ..llm import ConfigError
 from .factory import make_planner
 from .loop import run_agent
+from .verify import PREVIEW_FINDING_CODES
 
 
 def _demo_index() -> MediaIndex:
@@ -99,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
         help='font for burned captions; must cover your script (default: "Nirmala UI" on '
         'Windows, which has Telugu and Hindi). Env: EDITOR_CAPTION_FONT',
     )
+    parser.add_argument(
+        "--no-verify-preview",
+        action="store_true",
+        help="skip the cheap proxy-render check when --render is used",
+    )
     parser.add_argument("--verbose", action="store_true", help="log raw model replies")
     args = parser.parse_args(argv)
 
@@ -139,7 +145,13 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
-    result = run_agent(args.intent, edl, {index.source_id: index}, planner)
+    result = run_agent(
+        args.intent,
+        edl,
+        {index.source_id: index},
+        planner,
+        verify_preview=bool(args.render and not args.no_verify_preview),
+    )
 
     print(f"planner:       {result.planner or planner.name}")
     if result.clarification:
@@ -151,7 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         print("verify:        the first attempt had problems; a corrected plan replaced it")
     for f in result.findings:
         label = "PROBLEM" if f.severity == "error" else "warning"
-        print(f"verify:        {label}: {f.message}")
+        source = "preview" if f.code in PREVIEW_FINDING_CODES or f.code == "preview_render_failed" else "edit"
+        print(f"verify:        {source}: {label}: {f.message}")
     print(
         f"timeline:      {edl.duration_s:.1f}s -> {result.edl.duration_s:.1f}s, "
         f"{len(result.edl.clips)} clips, {len(result.edl.captions)} captions, "

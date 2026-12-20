@@ -1,6 +1,6 @@
 from editor.agent import RuleBasedPlanner, run_agent
 from editor.agent.planner import Plan, ToolCall
-from editor.agent.verify import check_edit
+from editor.agent.verify import Finding, check_edit, feedback
 from editor.edl import apply_patch
 from editor.edl.patch import DeleteRange, SetClipCrops, SetOutput
 from editor.edl.schema import Crop
@@ -60,6 +60,17 @@ def test_face_out_of_frame_warns(edl, index):
         Patch(ops=[SetOutput(aspect="9:16"), SetClipCrops(crops=[Crop(x=0.0, y=0.0, w=0.3, h=1.0)] + [None] * (len(edl.clips) - 1))]),
     )
     assert "face_out_of_frame" in codes(check_edit("make it vertical", edl, off, {"v1": index}), "warn")
+
+
+def test_feedback_includes_errors_and_the_top_three_warnings():
+    findings = [Finding(severity="error", code="e", message="no captions")]
+    findings += [
+        Finding(severity="warn", code=f"w{i}", message=f"warning {i}") for i in range(4)
+    ]
+    text = feedback(findings)
+    assert "no captions" in text
+    assert "warning 0" in text and "warning 2" in text
+    assert "warning 3" not in text
 
 
 def test_loop_repairs_a_plan_that_missed_a_part(edl, index):

@@ -95,8 +95,10 @@ def test_json_mode_rejected_falls_back_to_plain_text():
     "status,needle", [(401, "authentication"), (403, "authentication"), (404, "EDITOR_LLM_MODEL")]
 )
 def test_client_errors_have_helpful_messages(status, needle):
-    with pytest.raises(LLMError, match=needle):
+    with pytest.raises(LLMError, match=needle) as exc:
         client(FakeTransport((status, {}, "x"))).chat([])
+    assert "secret-key" not in str(exc.value)
+    assert "characters starting" not in str(exc.value)
 
 
 @pytest.mark.parametrize(

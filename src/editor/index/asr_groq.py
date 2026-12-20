@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -26,18 +27,21 @@ URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024  # free tier allows 25 MB
 MIN_WORD_S = 0.02
 MAX_WORD_S = 1.5  # Whisper sometimes stretches a word over a long stretch of audio
+MAX_WAIT_S = 30.0
 USER_AGENT = "editor-agent/0.1 (+https://github.com/Manideep2k4/editor)"
 
-Transport = Callable[[str, dict, bytes, float], tuple[int, str]]
+# (url, headers, body, timeout_s) -> (status, response headers, response text)
+# Legacy two-item transports are accepted too, so existing tests and callers still work.
+Transport = Callable[[str, dict, bytes, float], tuple]
 
 
-def _post(url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, str]:
+def _post(url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, dict, str]:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as resp:
-            return resp.status, resp.read().decode("utf-8")
+            return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
+        return exc.code, dict(exc.headers.items()), exc.read().decode("utf-8", "replace")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise LLMError(f"network error talking to Groq: {exc}") from exc
 
@@ -112,6 +116,8 @@ class GroqTranscriber:
         transport: Transport = _post,
         timeout: float = 300.0,
         chunk_s: float | None = 25.0,
+        max_attempts: int = 1,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.chunk_s = chunk_s
         self.api_key = api_key or os.environ.get("GROQ_API_KEY") or os.environ.get(
@@ -121,6 +127,8 @@ class GroqTranscriber:
         self.language = language
         self._transport = transport
         self._timeout = timeout
+        self._max_attempts = max(1, max_attempts)
+        self._sleep = sleep
 
     def _extract_audio(
         self, path: str, out: str, start: float | None = None, end: float | None = None
@@ -161,6 +169,15 @@ class GroqTranscriber:
                     words.append(Word(w=w.w, s=w.s + offset, e=w.e + offset))
         return words
 
+    @staticmethod
+    def _wait_s(response_headers: dict[str, str], attempt: int) -> float:
+        lowered = {str(k).lower(): str(v) for k, v in (response_headers or {}).items()}
+        try:
+            wait = float(lowered["retry-after"])
+        except (KeyError, ValueError):
+            wait = 2.0**attempt
+        return min(max(wait, 0.0), MAX_WAIT_S)
+
     def _request(self, data: bytes) -> list[Word]:
         if len(data) > MAX_UPLOAD_BYTES:
             raise LLMError(
@@ -181,14 +198,26 @@ class GroqTranscriber:
             "Content-Type": content_type,
             "User-Agent": USER_AGENT,
         }
-        status, text = self._transport(URL, headers, body, self._timeout)
-        if status == 200:
-            try:
-                return parse_words(json.loads(text))
-            except (ValueError, KeyError, TypeError) as exc:
-                raise LLMError("unexpected transcription response shape") from exc
-        if status == 429:
-            raise LLMError("Groq transcription rate limited; wait a minute and retry")
-        if status in (401, 403):
-            raise LLMError(f"Groq rejected the request (HTTP {status}): {text.strip()[:200]}")
-        raise LLMError(f"Groq transcription failed (HTTP {status}): {text.strip()[:200]}")
+        for attempt in range(self._max_attempts):
+            response = self._transport(URL, headers, body, self._timeout)
+            if len(response) == 3:
+                status, response_headers, text = response
+            else:  # backwards compatibility with two-item test transports
+                status, text = response
+                response_headers = {}
+            if status == 200:
+                try:
+                    return parse_words(json.loads(text))
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise LLMError("unexpected transcription response shape") from exc
+            if status in (429, 500, 502, 503, 504) and attempt + 1 < self._max_attempts:
+                self._sleep(self._wait_s(response_headers, attempt))
+                continue
+            if status == 429:
+                raise LLMError(
+                    f"Groq transcription rate limited after {self._max_attempts} attempts"
+                )
+            if status in (401, 403):
+                raise LLMError(f"Groq rejected the request (HTTP {status}): {text.strip()[:200]}")
+            raise LLMError(f"Groq transcription failed (HTTP {status}): {text.strip()[:200]}")
+        raise LLMError("Groq transcription failed")  # unreachable, keeps type checkers happy

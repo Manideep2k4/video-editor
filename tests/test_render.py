@@ -31,6 +31,18 @@ def test_landscape_output_from_a_portrait_source_does_not_upscale():
     assert output_size(edl) == (478, 268)
 
 
+def test_preview_kwargs_lower_resolution_and_encoder_cost(edl):
+    edl.output.aspect = "9:16"
+    cmd = build_command(
+        edl, "o.mp4", fps=2, max_long_edge=360, preset="ultrafast", crf=28
+    )
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "scale=202:360" in graph
+    assert "fps=2" in graph
+    assert cmd[cmd.index("-preset") + 1] == "ultrafast"
+    assert cmd[cmd.index("-crf") + 1] == "28"
+
+
 def test_srt_times_follow_the_cuts(edl):
     edl.captions = [Caption(source_id="v1", start=9.0, end=10.0, text="after the cut")]
     edl = apply_patch(edl, Patch(ops=[DeleteRange(source_id="v1", start=5, end=8)]))
