@@ -1,3 +1,7 @@
+## WHY: Keep the EDL JSON shape stable for old files and new tools
+## WHAT: Defines Source, Clip, Caption, Crop, Output and new_edl
+## RAISES: pydantic validation errors on malformed timeline data
+## CHANGE HERE: New fields must remain optional/defaulted for old JSON
 """The EDL (edit decision list) is the single source of truth for an edit.
 
 The agent never touches video. It reads the media index, calls tools, and the

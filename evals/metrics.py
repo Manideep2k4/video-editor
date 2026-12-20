@@ -1,3 +1,7 @@
+## WHY: Pure metrics keep pass/fail decisions testable and comparable
+## WHAT: Computes speech, silence, caption, framing and WER values from loaded data
+## RAISES: value/type errors on malformed inputs; no I/O or model calls
+## CHANGE HERE: Metric formulas and threshold checks
 """Pure comparison functions used by the evaluation harness.
 
 Every function takes already-loaded data and returns a number. Nothing here

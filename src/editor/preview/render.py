@@ -1,3 +1,7 @@
+## WHY: Make verification fast enough to run on every render
+## WHAT: Renders a low-resolution, 2 fps proxy of an EDL
+## RAISES: ffmpeg build errors from render.build_command
+## CHANGE HERE: Proxy scale/fps only; keep command logic in render
 """Render a low-resolution proxy of an EDL for cheap verification."""
 
 from __future__ import annotations

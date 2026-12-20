@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Every pure metric and threshold rule
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
 
 from editor.edl import Caption, Clip, Crop, Edl, Source

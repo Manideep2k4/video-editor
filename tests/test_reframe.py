@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Face-aware crop, median fallback and output sizing
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
 
 from editor.edl import Crop, Patch, PatchError, SetClipCrops, Source, apply_patch, new_edl

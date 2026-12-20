@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Segmentation, scoring, windows and reel/summarize tools
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 import json
 
 from editor.agent.planner import RuleBasedPlanner

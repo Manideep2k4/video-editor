@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: In-memory API chat/undo and 404 handling
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 from fastapi.testclient import TestClient
 
 from editor.api.main import PROJECTS, app

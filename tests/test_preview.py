@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Proxy settings, signal parsing, findings and a real frozen clip
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 import subprocess
 
 from editor.edl import Caption, Source, new_edl

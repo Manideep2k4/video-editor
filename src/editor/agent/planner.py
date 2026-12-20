@@ -1,3 +1,7 @@
+## WHY: Define the extension point for planning strategies
+## WHAT: Holds the Planner interface, Plan/ToolCall types and the keyword planner
+## RAISES: no raises directly; implementations may raise planner-specific errors
+## CHANGE HERE: The Planner interface or keyword intent mapping
 """Planner interface, the plan type, and the keyword planner.
 
 A planner turns an intent into a Plan: tool calls to run, or a clarification

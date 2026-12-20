@@ -1,3 +1,7 @@
+## WHY: Feed detectors sampled frames without writing temp files
+## WHAT: Uses ffmpeg to yield scaled RGB VideoFrames at a chosen fps
+## RAISES: ffprobe/ffmpeg errors for unreadable or audio-only inputs
+## CHANGE HERE: Sampling rate, scaling and ffmpeg arguments
 """Decode a few RGB frames per second with ffmpeg, without writing temp files."""
 
 from __future__ import annotations

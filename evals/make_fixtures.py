@@ -1,3 +1,7 @@
+## WHY: Deterministic fixtures make quality checks reproducible without real media
+## WHAT: Generates ffmpeg clips and reference/index JSON when missing
+## RAISES: ffmpeg/stdout or file errors if a fixture cannot be created
+## CHANGE HERE: Fixture definitions and generation logic
 """Generate deterministic ffmpeg fixtures and their hand-checked reference data.
 
     python -m evals.make_fixtures          # skip files that already exist

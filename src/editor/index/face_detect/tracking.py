@@ -1,3 +1,7 @@
+## WHY: Turn noisy per-frame detections into stable subject tracks
+## WHAT: Nearest-neighbour matching groups nearby detections into FaceTracks
+## RAISES: no raises; malformed detections are skipped
+## CHANGE HERE: Match distance and gap rules
 """Join sampled detections into short subject tracks without a tracking model."""
 
 from __future__ import annotations

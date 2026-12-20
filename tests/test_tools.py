@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: One example per built-in tool plus tool schemas
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
 
 from editor.edl import AddCaptions, DeleteRange, SetOutput, apply_patch, validate_edl

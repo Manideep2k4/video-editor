@@ -1,3 +1,7 @@
+## WHY: Keep the MediaIndex JSON shape stable for old files
+## WHAT: Defines Word (with spk), Shot (with lazy caption), FaceTrack, highlights and MediaIndex
+## RAISES: pydantic validation errors on malformed index data
+## CHANGE HERE: Add only defaulted fields so old JSON keeps loading
 """The media index: what the agent knows about a source, as text and timestamps.
 
 Built once per upload. The agent reads this instead of raw frames.

@@ -1,3 +1,7 @@
+## WHY: Keep free/local provider choices out of business logic
+## WHAT: Holds presets and client_from_env for Gemini, Groq, OpenRouter and Ollama
+## RAISES: ConfigError for unknown providers, missing keys or paid OpenRouter models
+## CHANGE HERE: Presets and environment variable names
 """Provider presets and environment configuration. Free or local options only.
 
 Defaults for model names go stale quickly on free tiers. If a provider answers

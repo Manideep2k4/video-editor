@@ -1,3 +1,7 @@
+## WHY: Keep proxy metadata separate from the EDL
+## WHAT: Defines PreviewResult fields such as volume and scan spans
+## RAISES: pydantic validation errors on malformed metadata
+## CHANGE HERE: Add only defaulted fields for old reports
 """Metadata returned by a cheap proxy render."""
 
 from __future__ import annotations

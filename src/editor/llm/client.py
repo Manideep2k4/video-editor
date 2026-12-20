@@ -1,3 +1,7 @@
+## WHY: Keep all provider traffic small, retrying and key-safe
+## WHAT: Stdlib OpenAI-compatible chat client with backoff and redacted errors
+## RAISES: LLMError for HTTP, timeout or malformed replies
+## CHANGE HERE: Request shape, retry/backoff and error redaction
 """A small OpenAI-compatible chat client built on the standard library.
 
 Gemini, Groq, OpenRouter and Ollama all expose a /chat/completions endpoint with

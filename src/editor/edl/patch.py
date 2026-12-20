@@ -1,3 +1,7 @@
+## WHY: Make every edit an immutable, validated patch
+## WHAT: Defines patch ops and apply_patch, the only mutator of an EDL
+## RAISES: PatchError for unknown sources, bad ranges or invalid caption times
+## CHANGE HERE: Patch op models and application rules
 """Patches: the only way an edit changes.
 
 Tools return a Patch. apply_patch() applies it to a copy of the EDL, validates

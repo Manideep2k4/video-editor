@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: VAD speech-to-silence conversion and the real bundled VAD
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
 
 from editor.index import Span, detect_speech_spans, silences_from_speech

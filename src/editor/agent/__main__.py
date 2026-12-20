@@ -1,3 +1,7 @@
+## WHY: CLI smoke test for the planner and optional render without a UI
+## WHAT: Parses intent/index/video/render flags and prints steps, findings and EDL
+## RAISES: argparse/ffprobe errors and config errors from the planner
+## CHANGE HERE: CLI flags and printed output
 """Smoke-test the planner from the command line, with no video needed.
 
     python -m editor.agent "cut the dead air and make it a reel"

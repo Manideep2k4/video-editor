@@ -1,3 +1,7 @@
+## WHY: Cut dead air from real signal, not guesses
+## WHAT: Parses ffmpeg silencedetect output into Spans
+## RAISES: ValueError on malformed ffmpeg lines
+## CHANGE HERE: Regexes and pairing rules for silence spans
 """Silence detection with ffmpeg's silencedetect filter: no ML, real signal."""
 
 from __future__ import annotations

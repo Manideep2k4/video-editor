@@ -1,3 +1,7 @@
+## WHY: Build one index that every tool can read as text
+## WHAT: Probes, transcribes, detects silences/fillers and fills transcript gaps
+## RAISES: transcriber/ffprobe errors for missing or unreadable media
+## CHANGE HERE: Which analyses run and how their outputs are combined
 """Index builder: probe, optional ASR, silences, fillers.
 
 Done: duration probe, ffmpeg or VAD silences, ASR through any Transcriber,

@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Silence parsing and filler detection
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 from editor.index import detect_fillers, parse_silencedetect
 from editor.index.schema import Word
 

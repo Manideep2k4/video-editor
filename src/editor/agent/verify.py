@@ -1,3 +1,7 @@
+## WHY: Catch bad edits before paying for a final render
+## WHAT: Checks missing edits, clipped words, face framing and preview findings
+## RAISES: no raises; returns Finding records instead
+## CHANGE HERE: Finding codes, thresholds and feedback text
 """Verify an edit against the request and the media index, before anything is rendered.
 
 Pure code, no LLM and no video: every check reads the EDL and the index. Findings come

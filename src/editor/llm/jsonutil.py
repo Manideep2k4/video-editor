@@ -1,3 +1,7 @@
+## WHY: Use one JSON-reply parser for planner and highlight calls
+## WHAT: Strips fences, then parses the whole reply or its first {...} block
+## RAISES: ValueError/JSONDecodeError when no object can be parsed
+## CHANGE HERE: Extraction rules shared by all model replies
 """Shared parsing of one JSON value from a chat model reply."""
 
 from __future__ import annotations

@@ -1,3 +1,7 @@
+## WHY: Store face positions and tracks for face-aware crops
+## WHAT: analyze_faces samples/detects/tracks; detect_faces is the old flat-list wrapper
+## RAISES: detector/frame errors from the selected backend
+## CHANGE HERE: Analysis defaults or the backward-compatible wrapper
 """Face positions and tracks over time, so a vertical crop can follow a speaker.
 
 The default detector is OpenCV's bundled Haar cascade: free, offline, nothing to

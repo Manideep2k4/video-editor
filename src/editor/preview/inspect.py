@@ -1,3 +1,7 @@
+## WHY: Catch obvious render failures cheaply before final encoding
+## WHAT: Runs ffprobe/ffmpeg signal checks and returns Finding-ready data
+## RAISES: no raises; tool failures are recorded as warnings/errors in data
+## CHANGE HERE: Signal filters, thresholds and finding codes
 """ffprobe/ffmpeg signal checks on a cheap proxy render.
 
 Findings are plain dictionaries so the preview package never imports the agent

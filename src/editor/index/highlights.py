@@ -1,3 +1,7 @@
+## WHY: Pick reel-worthy moments without changing tools
+## WHAT: Splits the transcript, scores segments and computes candidate windows
+## RAISES: CLI config errors; scoring falls back to speech density on model failure
+## CHANGE HERE: Segmentation, scoring prompt and window ranking
 """Highlights: which parts of a spoken video are worth keeping for a short reel.
 
 Built once per video, like the transcript and the face positions, and stored in the

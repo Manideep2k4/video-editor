@@ -1,3 +1,7 @@
+## WHY: Share stable EDL/index fixtures across the suite
+## WHAT: Builds small sample models and blocks real .env reads in tests
+## RAISES: fixture setup errors if sample data becomes invalid
+## CHANGE HERE: Shared fixtures only; keep them tiny
 import os
 
 os.environ["EDITOR_SKIP_DOTENV"] = "1"  # tests must not read a developer's real .env

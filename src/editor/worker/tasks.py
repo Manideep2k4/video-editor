@@ -1,3 +1,7 @@
+## WHY: Sketch future background jobs without adding runtime dependencies by default
+## WHAT: Contains index_source and render_project Celery task stubs
+## RAISES: NotImplementedError from render_project; not covered by tests
+## CHANGE HERE: Implement only after API storage and queues exist
 """Celery task stubs. Not wired to the API yet and not covered by tests.
 
 Install the extra first:  pip install -e ".[workers]"

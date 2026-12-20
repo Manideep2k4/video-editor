@@ -1,3 +1,7 @@
+## WHY: Burn captions at edited times without shifting source words
+## WHAT: Maps source-time captions to timeline cues and writes SRT
+## RAISES: no raises; empty caption lists yield empty SRT output
+## CHANGE HERE: Cue math and SRT escaping/style
 """Map source-time captions onto the edited timeline and write SRT."""
 
 from __future__ import annotations

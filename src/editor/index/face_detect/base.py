@@ -1,3 +1,7 @@
+## WHY: Define the face detector extension point
+## WHAT: Holds FaceDetector, VideoFrame and Detection
+## RAISES: no raises; implementations decide their own failures
+## CHANGE HERE: The detector contract only; keep it backend-agnostic
 """The detector contract: frames in, normalized face detections out."""
 
 from __future__ import annotations

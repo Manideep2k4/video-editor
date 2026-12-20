@@ -1,3 +1,7 @@
+## WHY: Validate tool names and params before any patch is applied
+## WHAT: Holds the @tool decorator, ToolSpec, run_tool and tool_schemas
+## RAISES: ToolError for unknown tools or bad params
+## CHANGE HERE: Registration and parameter validation only
 """Tool registry. Every tool is deterministic, typed, and returns a Patch.
 
 Tools never run ffmpeg and never write video. The registry also produces JSON

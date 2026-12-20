@@ -1,3 +1,7 @@
+## WHY: Turn untrusted model replies into validated tool calls
+## WHAT: Builds the prompt, parses JSON, validates params and retries once on bad replies
+## RAISES: PlannerError when no valid plan survives; LLMError from the client
+## CHANGE HERE: Prompt rules, JSON validation and retry behaviour
 """LLM-backed planner: intent in, validated tool calls out.
 
 The model sees a compact summary of the video and the tool list, and replies

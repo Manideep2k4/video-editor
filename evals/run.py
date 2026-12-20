@@ -1,3 +1,7 @@
+## WHY: One offline command reports quality changes against a stored baseline
+## WHAT: Runs cases, renders fixtures, prints a table and compares evals/baseline.json
+## RAISES: ffprobe/ffmpeg or config errors; returns 1 on failures/regressions
+## CHANGE HERE: Case loop, table columns and baseline comparison
 """Run the offline evaluation harness.
 
     python -m evals.run --synthetic

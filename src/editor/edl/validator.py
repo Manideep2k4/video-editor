@@ -1,3 +1,7 @@
+## WHY: Stop invalid timelines before they reach ffmpeg
+## WHAT: Validates ids, ranges, speeds, empty timelines and caption bounds
+## RAISES: no raises; returns ValidationIssue records
+## CHANGE HERE: Validation rules and issue codes
 """Hard checks every EDL must pass before it is shown, saved or rendered."""
 
 from __future__ import annotations

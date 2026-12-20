@@ -1,3 +1,7 @@
+## WHY: Catch silences that energy thresholds miss at low volume
+## WHAT: Converts Silero VAD speech spans into silence Spans
+## RAISES: ImportError when the asr extra is missing; backend errors on bad audio
+## CHANGE HERE: Speech-to-silence conversion and VAD options
 """Voice-activity-based silences, using the Silero VAD bundled with faster-whisper.
 
 Why have both this and ffmpeg's loudness-based `silencedetect`?

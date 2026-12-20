@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Caption length, transcript gap and Whisper loop cleanup
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 from editor.index import MediaIndex, Word
 from editor.index.pipeline import transcript_gap
 from editor.index.schema import Span

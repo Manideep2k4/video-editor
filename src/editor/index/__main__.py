@@ -1,3 +1,7 @@
+## WHY: Build a MediaIndex once per source
+## WHAT: Probes video, runs optional ASR/VAD/faces/highlights and writes JSON
+## RAISES: ffprobe/ffmpeg, transcriber or config errors; CLI returns non-zero
+## CHANGE HERE: CLI flags and which analysis steps run
 """Build a media index from a video and print or save it as JSON.
 
     python -m editor.index talk.mp4 --source-id v1 -o v1.index.json

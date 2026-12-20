@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: Every verify rule and the repair/keep-first-result loop
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 from editor.agent import RuleBasedPlanner, run_agent
 from editor.agent.planner import Plan, ToolCall
 from editor.agent.verify import Finding, check_edit, feedback

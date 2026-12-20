@@ -1,3 +1,7 @@
+## WHY: Use Groq's free hosted Whisper for better multilingual timing
+## WHAT: Chunks audio, calls Groq Whisper, repairs timestamps and redacts keys
+## RAISES: config/upload errors and errors for bad model replies
+## CHANGE HERE: Chunking, retry policy and timestamp repair
 """Hosted Whisper on Groq's free tier (no GPU, much better on Telugu/Hindi than `small`).
 
     python -m editor.index video.mp4 --asr --engine groq --vad -o main.index.json

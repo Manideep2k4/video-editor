@@ -1,3 +1,7 @@
+## WHY: Give the LLM a small set of deterministic, typed edits
+## WHAT: Registers cut_silence, remove_fillers, add_captions, set_aspect, suggest_reel and summarize
+## RAISES: ToolError when required index data is missing
+## CHANGE HERE: Add tools here and keep their params explicit
 """MVP tools: cut silence, remove fillers, add captions, set aspect ratio, pick a reel, summarize."""
 
 from __future__ import annotations

@@ -1,3 +1,7 @@
+## WHY: Keep provider selection in one place
+## WHAT: Builds the configured LLM planner or the offline keyword planner
+## RAISES: ConfigError for an unknown provider or missing key
+## CHANGE HERE: Provider-to-planner selection logic
 """Pick the planner from the environment.
 
 No EDITOR_LLM_PROVIDER set: keyword planner only (free, offline).

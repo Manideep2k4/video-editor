@@ -1,3 +1,7 @@
+## WHY: Offer a free offline default plus optional MediaPipe backends
+## WHAT: Implements Haar and MediaPipe detectors behind FaceDetector
+## RAISES: ImportError/file errors when MediaPipe or its local model is missing
+## CHANGE HERE: Detector construction and result normalization
 """Haar (default, offline) and optional MediaPipe face detectors."""
 
 from __future__ import annotations

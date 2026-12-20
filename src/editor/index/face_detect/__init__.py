@@ -1,3 +1,7 @@
+## WHY: Expose the pluggable face detector extension point
+## WHAT: Exports Detection, FaceDetector, HaarDetector, MediaPipeLegacyDetector, MediaPipeTasksDetector, VideoFrame, build_detector, build_tracks and iter_video_frames
+## RAISES: re-export errors follow the imported modules
+## CHANGE HERE: Add a new backend here after implementing the FaceDetector interface
 """Pluggable face detection and simple subject tracking.
 
 All detectors see the same small RGB frames and return normalized positions.

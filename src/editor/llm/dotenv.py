@@ -1,3 +1,7 @@
+## WHY: Let a local .env win over stale shell variables
+## WHAT: Loads simple KEY=value lines without a dependency
+## RAISES: no raises; missing files are ignored
+## CHANGE HERE: Parsing rules only; never log values
 """Tiny .env loader (no dependency). Values in the file win over stale shell variables."""
 
 from __future__ import annotations

@@ -1,3 +1,7 @@
+## WHY: Keep one ffmpeg command as the only bridge from EDL to video
+## WHAT: Builds cuts, crops, silence padding and caption filters for an EDL
+## RAISES: ValueError for unsupported aspect ratios or unsafe paths
+## CHANGE HERE: Filter graph and output sizing; keep known limits documented
 """Turn an EDL into one ffmpeg command.
 
 Known limits (TODO): no transitions;

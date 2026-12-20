@@ -1,3 +1,7 @@
+## WHY: Lock down one area of behaviour so refactors stay safe
+## WHAT: The real HTTP round trip against a throwaway local provider
+## RAISES: assertion failures identify the broken rule
+## CHANGE HERE: Add cases next to the matching behaviour
 """The real network path, against a throwaway local server that mimics a provider."""
 
 import json

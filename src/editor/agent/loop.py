@@ -1,3 +1,7 @@
+## WHY: Keep one deterministic plan/run/verify/repair path for every caller
+## WHAT: run_agent applies tool patches, validates each version and verifies before render
+## RAISES: ToolError or PatchError from tools/patches; findings are reported, not raised
+## CHANGE HERE: Step order, retry policy and AgentResult shape
 """The agent loop: plan, run tools, validate each patch, then verify the result.
 
 After the tools run, verify.check_edit compares the edit with the request. With

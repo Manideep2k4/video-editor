@@ -1,3 +1,7 @@
+## WHY: Expose the in-memory prototype API around the agent
+## WHAT: FastAPI routes for health, projects, EDL chat and undo
+## RAISES: HTTP 404/422 from FastAPI or validation; agent errors become API errors
+## CHANGE HERE: Routes and models; replace the store with durable storage later
 """HTTP API. The store is in memory for now; swap it for Postgres.
 
 Run:  uvicorn editor.api.main:app --reload

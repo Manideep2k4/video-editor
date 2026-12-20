@@ -1,3 +1,7 @@
+## WHY: Provide local word-level transcription without a hosted API
+## WHAT: Wraps faster-whisper in the Transcriber interface
+## RAISES: ImportError when the asr extra is missing; backend audio/model errors
+## CHANGE HERE: Model options and word normalization
 """Word-level speech recognition with faster-whisper (optional dependency).
 
 Install:  pip install -e ".[asr]"
