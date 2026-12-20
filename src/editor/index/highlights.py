@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..llm.client import ChatClient, LLMError
+from ..llm.jsonutil import extract_json
 from .schema import MainPoint, MediaIndex, Segment, Word
 
 log = logging.getLogger(__name__)
@@ -89,10 +90,7 @@ def heuristic_score(seg: Segment) -> float:
 
 
 def _extract_json(text: str) -> dict:
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("no JSON object in the reply")
-    data = json.loads(text[start : end + 1])
+    data = extract_json(text, require_braces=True)
     if not isinstance(data, dict):
         raise ValueError("reply is not a JSON object")
     return data

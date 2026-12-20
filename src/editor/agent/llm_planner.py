@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -21,6 +20,7 @@ from pydantic import ValidationError
 from ..edl import Edl
 from ..index import MediaIndex
 from ..llm import ChatClient, LLMError
+from ..llm.jsonutil import extract_json
 from ..tools import ToolError, get_tool, tool_schemas
 from .planner import Plan, Planner, RuleBasedPlanner, ToolCall
 
@@ -90,22 +90,11 @@ def _context(intent: str, edl: Edl, indexes: dict[str, MediaIndex]) -> str:
     return json.dumps({"request": intent, "video": video, "media": media})
 
 
-_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-
-
 def _extract_json(text: str) -> Any:
-    cleaned = _FENCE.sub("", text.strip()).strip()
     try:
-        return json.loads(cleaned)
+        return extract_json(text, empty_error="the reply was not valid JSON")
     except ValueError:
-        pass
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start != -1 and end > start:
-        try:
-            return json.loads(cleaned[start : end + 1])
-        except ValueError:
-            pass
-    raise PlannerError("the reply was not valid JSON")
+        raise PlannerError("the reply was not valid JSON") from None
 
 
 def _validate(reply: Any, max_calls: int) -> Plan:

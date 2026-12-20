@@ -1,6 +1,6 @@
 import pytest
 
-from editor.edl import Crop, Patch, PatchError, SetClipCrops, Source, apply_patch, new_edl, validate_edl
+from editor.edl import Crop, Patch, PatchError, SetClipCrops, Source, apply_patch, new_edl
 from editor.index import Face, MediaIndex
 from editor.render.ffmpeg import _caption_style, output_size
 from editor.tools import ToolContext, run_tool

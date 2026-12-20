@@ -108,7 +108,7 @@ def _render_info(path: Path) -> dict:
     return info
 
 
-def run_case(case: dict, fixtures: dict) -> dict:
+def run_case(case: dict, _fixtures: dict) -> dict:
     expected_path = ROOT / case["expected_file"]
     index_path = ROOT / case["index"]
     video_path = ROOT / case["video"]

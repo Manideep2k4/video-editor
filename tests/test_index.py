@@ -1,5 +1,3 @@
-import pytest
-
 from editor.index import detect_fillers, parse_silencedetect
 from editor.index.schema import Word
 

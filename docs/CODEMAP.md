@@ -38,6 +38,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `llm/__init__.py` | Exports chat client, errors and provider/env config. |
 | `llm/client.py` | Stdlib OpenAI-compatible chat client with retry, backoff and key redaction. |
 | `llm/dotenv.py` | Tiny `.env` loader; file values win over stale shell variables. |
+| `llm/jsonutil.py` | Shared JSON-object extraction for model replies (planner and highlights). |
 | `llm/providers.py` | Free/local provider presets and `client_from_env`. |
 | `preview/__init__.py` | Exports proxy render and inspection helpers. |
 | `preview/inspect.py` | ffprobe/ffmpeg signal checks on a proxy render → `Finding` data. |
@@ -132,7 +133,7 @@ python -m editor.agent
 python -m editor.index
   __main__ → pipeline → schema / silence / vad
            → asr_groq | faces → face_detect.detectors
-           → highlights → llm.client / llm.dotenv
+           → highlights → llm.client / llm.jsonutil / llm.dotenv
 
 python -m evals.run
   run → make_fixtures → agent.loop / agent.planner → render → metrics

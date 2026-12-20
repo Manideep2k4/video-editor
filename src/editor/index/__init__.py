@@ -7,6 +7,7 @@ from .vad import detect_silences_vad, detect_speech_spans, silences_from_speech
 __all__ = [
     "FasterWhisperTranscriber",
     "Face",
+    "FaceTrack",
     "Filler",
     "MainPoint",
     "Segment",
