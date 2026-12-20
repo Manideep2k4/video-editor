@@ -6,6 +6,7 @@ import pytest
 
 from editor.edl import Caption, DeleteRange, Patch, Source, apply_patch, new_edl
 from editor.render import build_command, program_cues, to_srt
+from editor.render.ffmpeg import output_size
 
 
 def test_command_has_one_segment_per_clip_and_a_concat(edl):
@@ -23,6 +24,11 @@ def test_vertical_output_resolution(edl):
     cmd = build_command(edl, "o.mp4")
     graph = cmd[cmd.index("-filter_complex") + 1]
     assert "scale=1080:1920" in graph
+
+
+def test_landscape_output_from_a_portrait_source_does_not_upscale():
+    edl = new_edl([Source(id="v1", path="a.mp4", duration_s=10, width=478, height=850)])
+    assert output_size(edl) == (478, 268)
 
 
 def test_srt_times_follow_the_cuts(edl):

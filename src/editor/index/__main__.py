@@ -36,6 +36,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--faces", action="store_true", help="find the speaker's face (for a face-aware crop)"
     )
+    parser.add_argument(
+        "--highlights", action="store_true",
+        help="score the transcript for the best reel moments and main points (needs --asr and an LLM key)",
+    )
     parser.add_argument("-o", "--out", default=None)
     args = parser.parse_args(argv)
 
@@ -67,6 +71,23 @@ def main(argv: list[str] | None = None) -> int:
         print("looking for faces...", file=sys.stderr)
         index.faces = detect_faces(args.video)
         print(f"faces found in {len(index.faces)} sampled frames", file=sys.stderr)
+    if args.highlights:
+        from ..llm import ConfigError, client_from_env
+        from ..llm.dotenv import load_dotenv
+        from .highlights import build_highlights, report
+
+        if not index.words:
+            print("--highlights needs a transcript: add --asr", file=sys.stderr)
+        else:
+            load_dotenv()
+            try:
+                client = client_from_env()
+            except ConfigError as exc:
+                print(f"no LLM configured ({exc}); highlights will use speech density", file=sys.stderr)
+                client = None
+            print("scoring highlights...", file=sys.stderr)
+            index, by_llm, total = build_highlights(index, client)
+            print(report(index, by_llm, total), file=sys.stderr)
     text = index.model_dump_json(indent=2)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

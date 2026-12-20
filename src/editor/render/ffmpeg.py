@@ -14,32 +14,32 @@ RESOLUTION = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
 
 
 def output_size(edl: Edl) -> tuple[int, int]:
-    """Frame size for the chosen aspect, never larger than the pixels actually available.
+    """Largest frame of the target aspect that fits the available source pixels.
 
-    Upscaling a small phone video to 1080x1920 adds no detail but multiplies the
-    bits, which made edited files bigger than the originals.
+    Upscaling adds no detail but multiplies the bits. Taking a source's longest
+    edge regardless of the target aspect made a portrait 478x850 clip render as
+    850x478 landscape: it upscaled the width and cropped away most of the frame.
+    The usable region for a given aspect is min(avail_w, avail_h * aspect).
     """
     full_w, full_h = RESOLUTION[edl.output.aspect]
+    aspect = full_w / full_h
     by_id = {s.id: s for s in edl.sources}
-    avail = []  # pixel size of each clip's visible region in its source
+    best_w = 0.0
     for c in edl.clips:
         src = by_id.get(c.source_id)
-        if src and src.width and src.height:
-            cw, ch = (c.crop.w, c.crop.h) if c.crop else (1.0, 1.0)
-            avail.append((src.width * cw, src.height * ch))
-    if not avail:
+        if src is None or not src.width or not src.height:
+            continue
+        cw, ch = (c.crop.w, c.crop.h) if c.crop else (1.0, 1.0)
+        avail_w, avail_h = src.width * cw, src.height * ch
+        best_w = max(best_w, min(avail_w, avail_h * aspect))
+    if best_w <= 0:  # source dimensions unknown: keep the preset resolution
         return full_w, full_h
-    if edl.output.aspect == "1:1":
-        side = int(min(1080, max(min(w, h) for w, h in avail)))
-        return side - side % 2, side - side % 2
-    long_edge = min(max(full_w, full_h), max(max(w, h) for w, h in avail))
-    if full_h > full_w:  # portrait: the long edge is the height
-        height = round(long_edge)
-        width = round(height * 9 / 16)
-    else:
-        width = round(long_edge)
-        height = round(width * 9 / 16)
-    return width - width % 2, height - height % 2
+    scale = min(1.0, full_w / best_w, full_h / (best_w / aspect))
+    width = max(2, round(best_w * scale))
+    width -= width % 2
+    height = max(2, round(width / aspect))
+    height -= height % 2
+    return width, height
 
 
 def _escape_filter_path(path: str) -> str:

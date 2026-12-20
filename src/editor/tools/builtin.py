@@ -1,4 +1,4 @@
-"""MVP tools: cut silence, remove fillers, add captions, set aspect ratio."""
+"""MVP tools: cut silence, remove fillers, add captions, set aspect ratio, pick a reel, summarize."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetOutput
 from ..edl.schema import MIN_CLIP_S, AspectName, Caption, Crop
+from ..index.highlights import best_windows
 from .registry import ToolContext, tool
 
 
@@ -152,3 +153,65 @@ def set_aspect(ctx: ToolContext, p: SetAspectParams) -> Patch:
             has_faces = any(i.faces for i in ctx.indexes.values())
             note += " (cropped around the speaker)" if has_faces else " (no face data, centered crop)"
     return Patch(ops=ops, note=note)
+
+
+class SuggestReelParams(BaseModel):
+    min_s: float = Field(default=20.0, gt=0, description="Shortest reel, in seconds.")
+    max_s: float = Field(default=60.0, gt=0, description="Longest reel, in seconds.")
+    rank: int = Field(
+        default=1, ge=1, le=5, description="1 = the best moment, 2 = the second best, and so on."
+    )
+
+
+@tool(
+    "suggest_reel",
+    "Pick the best moment of a long spoken video for a short reel and keep only that part (everything else is cut). Use for 'best part', 'highlight', 'make a 45 second reel from this talk'. Needs highlight data in the index. Set min_s and max_s to match a requested length. Combine with set_aspect and add_captions for a finished reel.",
+    SuggestReelParams,
+)
+def suggest_reel(ctx: ToolContext, p: SuggestReelParams) -> Patch:
+    ops: list = []
+    notes: list[str] = []
+    for idx in ctx.indexes.values():
+        if not idx.highlights:
+            notes.append(
+                f"{idx.source_id} has no highlight data. Run: python -m editor.index.highlights <index.json>"
+            )
+            continue
+        max_s = max(p.max_s, p.min_s)
+        windows = best_windows(idx.highlights, min_s=p.min_s, max_s=max_s, top_n=p.rank)
+        if len(windows) < p.rank:
+            notes.append(f"{idx.source_id}: only {len(windows)} separate moments of that length exist")
+            continue
+        w = windows[p.rank - 1]
+        if w.s - 0.0 >= MIN_CLIP_S:
+            ops.append(DeleteRange(source_id=idx.source_id, start=0.0, end=w.s))
+        if idx.duration_s - w.e >= MIN_CLIP_S:
+            ops.append(DeleteRange(source_id=idx.source_id, start=w.e, end=idx.duration_s))
+        why = w.segments[0].reason
+        notes.append(
+            f"kept {w.s:.0f}s to {w.e:.0f}s of {idx.source_id} ({w.e - w.s:.0f}s)"
+            + (f", opens with: {why}" if why else "")
+        )
+    return Patch(ops=ops, note="; ".join(notes))
+
+
+class SummarizeParams(BaseModel):
+    pass
+
+
+@tool(
+    "summarize",
+    "List the main points of the video with timestamps. Does not change the video. Use for 'what are the main points', 'summarize this'. Needs highlight data in the index.",
+    SummarizeParams,
+)
+def summarize(ctx: ToolContext, p: SummarizeParams) -> Patch:
+    lines: list[str] = []
+    for idx in ctx.indexes.values():
+        if not idx.main_points:
+            lines.append(
+                f"{idx.source_id}: no main points yet. Run: python -m editor.index.highlights <index.json>"
+            )
+            continue
+        for mp in idx.main_points:
+            lines.append(f"{int(mp.s // 60)}:{int(mp.s % 60):02d} {mp.point}")
+    return Patch(ops=[], note="main points: " + " | ".join(lines))

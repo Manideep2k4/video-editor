@@ -75,6 +75,14 @@ def _dimensions(path: str) -> tuple[int | None, int | None]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Transcripts (and therefore verify messages) can contain Telugu/Kannada text.
+    # The default Windows console encoding is cp1252 and cannot print it.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     parser = argparse.ArgumentParser(prog="python -m editor.agent", description=__doc__)
     parser.add_argument("intent")
     parser.add_argument("--index", help="a MediaIndex JSON file (default: a built-in demo)")
@@ -134,17 +142,16 @@ def main(argv: list[str] | None = None) -> int:
     result = run_agent(args.intent, edl, {index.source_id: index}, planner)
 
     print(f"planner:       {result.planner or planner.name}")
-    removed = 1 - result.edl.duration_s / edl.duration_s if edl.duration_s else 0
-    if removed > 0.5:
-        print(
-            f"WARNING:       this edit removes {removed:.0%} of the video. Check that the "
-            "silence detection is right for this audio (music, singing and noise count as sound)."
-        )
     if result.clarification:
         print(f"clarification: {result.clarification}")
     for step in result.steps:
         detail = step.error or step.note
         print(f"step:          {step.tool} {json.dumps(step.params)} -> {step.status} ({detail})")
+    if result.repaired:
+        print("verify:        the first attempt had problems; a corrected plan replaced it")
+    for f in result.findings:
+        label = "PROBLEM" if f.severity == "error" else "warning"
+        print(f"verify:        {label}: {f.message}")
     print(
         f"timeline:      {edl.duration_s:.1f}s -> {result.edl.duration_s:.1f}s, "
         f"{len(result.edl.clips)} clips, {len(result.edl.captions)} captions, "

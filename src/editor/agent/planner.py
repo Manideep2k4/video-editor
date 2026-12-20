@@ -7,6 +7,8 @@ baseline and the fallback when an LLM is unavailable.
 
 from __future__ import annotations
 
+import re
+
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
@@ -43,9 +45,13 @@ class RuleBasedPlanner:
         text = intent.lower()
         calls: list[ToolCall] = []
 
+        if any(k in text for k in ("best part", "best moment", "highlight")):
+            calls.append(ToolCall(name="suggest_reel"))
+        if any(k in text for k in ("summar", "main point", "key point")):
+            calls.append(ToolCall(name="summarize"))
         if any(k in text for k in ("silence", "dead air", "pause", "tighten")):
             calls.append(ToolCall(name="cut_silence"))
-        if any(k in text for k in ("filler", " um", "umm", "uh ")):
+        if ("filler" in text or re.search(r"\b(um+|uh+)\b", text)):
             calls.append(ToolCall(name="remove_fillers"))
         if any(k in text for k in ("caption", "subtitle")):
             calls.append(ToolCall(name="add_captions"))

@@ -28,6 +28,19 @@ class Shot(Span):
     caption: str | None = None  # filled lazily by a VLM, only when a tool needs it
 
 
+class Segment(Span):
+    """A sentence-sized stretch of speech, scored for how well it would work in a short reel."""
+
+    text: str
+    score: float = Field(default=0.0, ge=0, le=10)
+    reason: str = ""
+
+
+class MainPoint(BaseModel):
+    s: float = Field(ge=0)  # where in the source the point is made
+    point: str
+
+
 class Face(BaseModel):
     """Largest face seen at time `t`; positions are fractions of the frame (0..1)."""
 
@@ -45,3 +58,5 @@ class MediaIndex(BaseModel):
     fillers: list[Filler] = Field(default_factory=list)
     shots: list[Shot] = Field(default_factory=list)
     faces: list[Face] = Field(default_factory=list)
+    highlights: list[Segment] = Field(default_factory=list)
+    main_points: list[MainPoint] = Field(default_factory=list)

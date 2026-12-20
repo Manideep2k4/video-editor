@@ -1,5 +1,4 @@
 import pytest
-from streamlit import cache
 
 from editor.edl import Crop, Patch, PatchError, SetClipCrops, Source, apply_patch, new_edl, validate_edl
 from editor.index import Face, MediaIndex

@@ -72,6 +72,24 @@ def test_missing_transcript_is_visible_to_the_model(edl, index):
     assert json.loads(chat.sent[0][1]["content"])["media"][0]["has_transcript"] is False
 
 
+def test_prompt_does_not_let_missing_highlights_cancel_the_other_tools(edl, index):
+    index.highlights = []
+    chat = FakeChat(
+        {
+            "calls": [
+                {"name": "cut_silence", "params": {}},
+                {"name": "add_captions", "params": {}},
+                {"name": "set_aspect", "params": {"aspect": "9:16"}},
+            ]
+        }
+    )
+    plan(chat, "cut the dead air, add captions and make it a reel", edl, index)
+    system = chat.sent[0][0]["content"]
+    assert "skip suggest_reel and summarize, but still call every other tool" in system
+    assert "does NOT need highlight data" in system
+    assert "Never refuse the whole edit" in system
+
+
 @pytest.mark.parametrize(
     "reply",
     [
