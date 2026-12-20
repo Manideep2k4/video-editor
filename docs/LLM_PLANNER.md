@@ -53,8 +53,8 @@ The running API reports the active planner at `GET /health`, and every `POST /pr
 
 - One model call per request, plus one retry only when the reply is invalid, with the error fed back.
 - Temperature 0. The model sees a summary (durations, counts, whether a transcript exists), not the transcript itself.
-- If no transcript exists, the model is told to ask for one instead of calling `add_captions` or `remove_fillers`.
-- Not built yet: feeding a rejected patch back to the model for a retry, importance scoring over the transcript ("make it 30 seconds"), and multi-turn context.
+- If no transcript exists, the model skips `add_captions` and `remove_fillers` but still calls every other tool the request needs. It may mention the missing input in `clarification`.
+- A rejected patch or a preview finding is fed back for one repair attempt. Not built yet: VLM checking of preview frames, importance scoring over the transcript ("make it 30 seconds"), and multi-turn context.
 - Live calls to Gemini, Groq and OpenRouter have not been run from the build environment, which has no access to them. The HTTP client is tested against a local server that mimics the API, and the planner is tested against fake model replies. Run the smoke test above once with your key to confirm your provider.
 
 ## Using a .env file

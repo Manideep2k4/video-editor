@@ -92,6 +92,8 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `docs/ARCHITECTURE.md` | Design notes and roadmap. |
 | `docs/DEPENDENCY_LICENSES.md` | License notes for optional models and libraries. |
 | `docs/LLM_PLANNER.md` | Planner setup and `.env` variable names. |
+| `docs/ADDING_THINGS.md` | Recipes for tools, index fields, detectors, providers, verify checks and evals. |
+| `docs/DEBUGGING.md` | Symptoms and fixes for common provider, detector, caption and encoding failures. |
 | `docs/CODEMAP.md` | This file. |
 | `.env.example` | Template for environment variables; real `.env` is gitignored. |
 | `.gitignore` | Ignores `.env`, media and generated reports. |
@@ -101,6 +103,8 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `andol.index.json`, `clip.index.json`, `main.index.json`, `talk.index.json` | Committed sample `MediaIndex` JSONs used for demos/tests. |
 | `reel.srt` | Committed sample captions output. |
 | `.venv-ci/` | Checked-in virtualenv snapshot (third-party code, not application code; leave alone). |
+
+Every `.py` file in `src/`, `evals/` and `tests/` starts with a four-line `## WHY` / `## WHAT` / `## RAISES` / `## CHANGE HERE` header. `## WHAT` on an `__init__.py` lists its exported names.
 
 Rendered videos, generated `.srt` files outside `reel.srt` and `evals/report.json` are gitignored and intentionally absent from this map.
 
