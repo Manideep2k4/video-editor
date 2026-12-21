@@ -22,6 +22,8 @@ EDITOR_LLM_MODEL=openai/gpt-oss-120b
 
 Output is `reel.mp4` plus `reel.srt`. Add `--no-burn-captions` for the `.srt` only, `--no-verify-preview` to skip the cheap proxy check, or `--clean-captions` for opt-in spelling cleanup (not for measuring accuracy). Audio-only input is rejected with a clear message.
 
+Captions end at clip boundaries, so a cut never repeats the same cue text on both sides. Silence cuts shrink around transcript words instead of cutting through speech. Groq ASR accepts `--languages te,hi,en` (a detected Indic language retries only in Indic) and `--verify-model whisper-large-v3-turbo`; agreement is scored only on chunks where both models returned the same language and is not an accuracy measure. `--transcript FILE` supplies the correct words when ASR gets them wrong.
+
 ## Checks
 
 ```bash
