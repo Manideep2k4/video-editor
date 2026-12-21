@@ -33,6 +33,10 @@ Implement the `FaceDetector` interface in `src/editor/index/face_detect/base.py`
 3. Never hardcode a key or a free-tier limit; OpenRouter models must end in `:free`.
 4. Add a config case to `tests/test_llm_client.py`. Keep real HTTP tests local (`tests/test_llm_http.py`).
 
+## Caption cleanup
+
+`--clean-captions` is off by default and lives in `src/editor/agent/caption_cleanup.py`; it sends small batches through the configured chat client and only replaces a line when the reply keeps the same line count and a word count within +/-20%. To change the rules, edit that module and add a fake-client case to `tests/test_caption_cleanup.py`; timings and caption counts must stay untouched.
+
 ## A new verify check
 
 1. For an EDL/index rule, add a `Finding` to `check_edit()` in `src/editor/agent/verify.py`. `error` triggers one repair attempt; `warn` is reported only.

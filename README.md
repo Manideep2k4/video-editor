@@ -20,7 +20,7 @@ GROQ_API_KEY=...
 EDITOR_LLM_MODEL=openai/gpt-oss-120b
 ```
 
-Output is `reel.mp4` plus `reel.srt`. Add `--no-burn-captions` for the `.srt` only, or `--no-verify-preview` to skip the cheap proxy check. Audio-only input is rejected with a clear message.
+Output is `reel.mp4` plus `reel.srt`. Add `--no-burn-captions` for the `.srt` only, `--no-verify-preview` to skip the cheap proxy check, or `--clean-captions` for opt-in spelling cleanup (not for measuring accuracy). Audio-only input is rejected with a clear message.
 
 ## Checks
 

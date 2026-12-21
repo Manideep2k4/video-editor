@@ -8,7 +8,8 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 |---|---|
 | `__init__.py` | Package marker for the editor core; exports nothing. |
 | `agent/__init__.py` | Exports the planner, LLM planner, agent loop and verify helpers. |
-| `agent/__main__.py` | CLI for `python -m editor.agent`: parses intent/index/video/render flags, prints steps and findings. |
+| `agent/__main__.py` | CLI for `python -m editor.agent`: intent/index/video/render flags, optional caption cleanup, steps and findings. |
+| `agent/caption_cleanup.py` | Opt-in batched caption spelling proofreading with line-count and word-count validation. |
 | `agent/factory.py` | Picks the planner from `.env`; builds LLM planner or offline keyword planner. |
 | `agent/llm_planner.py` | Asks a chat model for tool calls, extracts JSON, retries and falls back to rules. |
 | `agent/loop.py` | Plan → run tools → apply patches → verify → one optional repair; holds `AgentResult`/`Step`. |
@@ -73,6 +74,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `tests/test_align_text.py` | Transcript parsing, NFC alignment, interpolation, low-match warning and CLI flag. |
 | `tests/test_asr.py` | Local transcriber, index build and index CLI. |
 | `tests/test_asr_groq.py` | Groq words, request shape, retries, chunking, languages, model agreement and key-safe errors. |
+| `tests/test_caption_cleanup.py` | Fake-client caption cleanup: good reply, rejected replies and client errors. |
 | `tests/test_captions_gap.py` | Caption length, transcript gap and Whisper loop cleanup. |
 | `tests/test_edl.py` | New EDL and validator rules. |
 | `tests/test_evals_metrics.py` | Unit tests for every pure metric and threshold rule. |
@@ -158,4 +160,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 184 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 190 passed, 1 warning; evals still PASS with no regressions.

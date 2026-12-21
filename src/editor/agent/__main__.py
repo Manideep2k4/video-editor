@@ -1,7 +1,7 @@
 ## WHY: CLI smoke test for the planner and optional render without a UI
-## WHAT: Parses intent/index/video/render flags and prints steps, findings and EDL
+## WHAT: Parses intent/index/video/render/cleanup flags and prints steps, findings and EDL
 ## RAISES: argparse/ffprobe errors and config errors from the planner
-## CHANGE HERE: CLI flags and printed output
+## CHANGE HERE: CLI flags, optional caption cleanup and printed output
 """Smoke-test the planner from the command line, with no video needed.
 
     python -m editor.agent "cut the dead air and make it a reel"
@@ -24,7 +24,7 @@ from pathlib import Path
 from ..edl import Source, new_edl
 from ..index import MediaIndex
 from ..index.schema import Filler, Span, Word
-from ..llm import ConfigError
+from ..llm import ConfigError, client_from_env
 from .factory import make_planner
 from .loop import run_agent
 from .verify import PREVIEW_FINDING_CODES
@@ -79,6 +79,31 @@ def _dimensions(path: str) -> tuple[int | None, int | None]:
     return w, h
 
 
+def _clean_caption_texts(edl) -> None:
+    if not edl.captions:
+        print("captions: none to clean", file=sys.stderr)
+        return
+    if not all(hasattr(c, "text") for c in edl.captions):
+        print("captions: cleanup skipped (unexpected caption shape)", file=sys.stderr)
+        return
+    try:
+        client = client_from_env()
+    except ConfigError as exc:
+        print(f"captions: cleanup skipped (no LLM configured: {exc})", file=sys.stderr)
+        return
+    from .caption_cleanup import clean_captions
+
+    before = [c.text for c in edl.captions]
+    after = clean_captions(before, client)
+    for caption, text in zip(edl.captions, after):
+        caption.text = text
+    changed = sum(a != b for a, b in zip(before, after))
+    print(
+        f"captions: cleaned {changed} of {len(before)} lines (spelling only)",
+        file=sys.stderr,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     # Transcripts (and therefore verify messages) can contain Telugu/Kannada text.
     # The default Windows console encoding is cp1252 and cannot print it.
@@ -108,6 +133,10 @@ def main(argv: list[str] | None = None) -> int:
         "--no-verify-preview",
         action="store_true",
         help="skip the cheap proxy-render check when --render is used",
+    )
+    parser.add_argument(
+        "--clean-captions", action="store_true",
+        help="proofread caption spelling with the configured LLM (off by default; may be wrong)",
     )
     parser.add_argument("--verbose", action="store_true", help="log raw model replies")
     args = parser.parse_args(argv)
@@ -156,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
         planner,
         verify_preview=bool(args.render and not args.no_verify_preview),
     )
+    if args.clean_captions:
+        _clean_caption_texts(result.edl)
 
     print(f"planner:       {result.planner or planner.name}")
     if result.clarification:

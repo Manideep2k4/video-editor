@@ -37,6 +37,7 @@ pip install -e ".[vision]"
 - If captions ran but the `.srt` is empty, inspect the times: ASR can place a word a few milliseconds past the media end. `add_captions` clamps captions at creation; older hand-edited JSON may still need repair.
 - Use `--no-burn-captions` to inspect `reel.srt` without re-encoding.
 - Blank boxes in the picture usually mean the font lacks the script. Set `EDITOR_CAPTION_FONT` to a font that covers it (on Windows, `Nirmala UI` handles Telugu and Hindi) or pass `--caption-font`.
+- `--clean-captions` only proofreads spelling through the configured LLM and never changes timings. It can invent plausible but wrong words in Telugu and Hindi; do not use it to measure transcription accuracy. If no LLM is configured it is skipped with a message.
 - If no font works, confirm ffmpeg was built with `libass`: `ffmpeg -filters | findstr subtitles` on Windows.
 
 ## "over_removal" after 95% deletion
