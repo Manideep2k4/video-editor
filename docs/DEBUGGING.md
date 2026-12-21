@@ -51,6 +51,10 @@ pip install -e ".[vision]"
 
 Kannada/Telugu text printed as `?????` in the console usually does not mean the `.srt` is broken: the default Windows console encoding cannot display it. The CLI reconfigures stdout/stderr to UTF-8. Open the `.srt` as UTF-8, or run `chcp 65001` before the command. If the picture still shows boxes, it is a caption-font problem (above), not a console problem.
 
+## Telugu/Hindi transcribed as Kannada
+
+With `--engine groq`, each chunk auto-detects its language, so Telugu or Hindi speech can come back as Kannada. Pass `--languages te,hi,en` to allow those codes: a chunk detected outside the list is re-run once per allowed language and the result with the best mean `avg_logprob` wins (word count when that is absent). `--language te` still forces one language and ignores `--languages`.
+
 ## Still stuck
 
 Capture the command, the planner field, the `steps`/`findings` lines and the `--verbose` output with keys redacted. Add the failing case to [ADDING_THINGS.md](ADDING_THINGS.md) rules if it is a missing extension point, or to `evals/` if it is a quality regression.

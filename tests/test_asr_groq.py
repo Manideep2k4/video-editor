@@ -100,3 +100,95 @@ def test_absurdly_long_words_are_clamped():
 
     w = parse_words({"words": [{"word": "x", "start": 5.0, "end": 60.0}]})[0]
     assert w.e - w.s == MAX_WORD_S
+
+
+def _reply(words, *, language=None, probs=None):
+    payload = {
+        "words": [
+            {"word": w, "start": n * 0.5, "end": n * 0.5 + 0.3}
+            for n, w in enumerate(words)
+        ]
+    }
+    if language:
+        payload["language"] = language
+    if probs is not None:
+        payload["segments"] = [{"avg_logprob": p} for p in probs]
+    return 200, json.dumps(payload)
+
+
+def _language_value(body):
+    marker = b'name="language"\r\n\r\n'
+    pos = body.find(marker)
+    if pos < 0:
+        return None
+    pos += len(marker)
+    return body[pos:body.find(b"\r\n", pos)].decode()
+
+
+@pytest.mark.parametrize("detected", ["kannada", "kn"])
+def test_kannada_chunk_is_retried_and_telugu_wins(detected, capsys):
+    replies = iter([
+        _reply(["kn"], language=detected, probs=[-1.5]),
+        _reply(["te1", "te2"], language="telugu", probs=[-0.2, -0.2]),
+        _reply(["hi"], language="hindi", probs=[-0.9]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    out = _t(transport, allowed_languages=["te", "hi"]).transcribe("v.mp4")
+    assert [w.w for w in out] == ["te1", "te2"]
+    assert seen == [None, "te", "hi"]
+    assert "detected kannada, using telugu" in capsys.readouterr().err
+
+
+def test_detected_language_in_list_makes_no_extra_request():
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return _reply(["ok"], language="Telugu")
+
+    out = _t(transport, allowed_languages=["te", "hi"]).transcribe("v.mp4")
+    assert [w.w for w in out] == ["ok"]
+    assert seen == [None]
+
+
+def test_missing_avg_logprob_falls_back_to_word_count():
+    replies = iter([
+        _reply(["kn"], language="kannada"),
+        _reply(["one"], language="telugu"),
+        _reply(["a", "b", "c"], language="hindi"),
+    ])
+    out = _t(
+        lambda *a: next(replies), allowed_languages=["te", "hi"]
+    ).transcribe("v.mp4")
+    assert [w.w for w in out] == ["a", "b", "c"]
+
+
+def test_default_no_allowed_list_makes_exactly_the_old_requests():
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(body)
+        return 200, json.dumps({"words": [{"word": "hi", "start": 0, "end": 0.2}]})
+
+    out = _t(transport).transcribe("v.mp4")
+    assert [w.w for w in out] == ["hi"]
+    assert len(seen) == 1
+    assert b'name="language"' not in seen[0]
+    assert b"verbose_json" in seen[0]
+
+
+def test_single_language_ignores_allowed_list():
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return _reply(["ok"], language="telugu")
+
+    out = _t(transport, language="te", allowed_languages=["hi"]).transcribe("v.mp4")
+    assert [w.w for w in out] == ["ok"]
+    assert seen == ["te"]

@@ -28,6 +28,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--asr", action="store_true", help="transcribe with faster-whisper")
     parser.add_argument("--model", default="large-v3-turbo")
     parser.add_argument("--language", default=None)
+    parser.add_argument(
+        "--languages", default=None,
+        help="groq engine: comma-separated ISO codes allowed for detected speech, e.g. te,hi,en",
+    )
     parser.add_argument("--engine", default="local", choices=["local", "groq"],
                         help="local = faster-whisper on this PC; groq = hosted Whisper (free tier)")
     parser.add_argument(
@@ -71,8 +75,15 @@ def main(argv: list[str] | None = None) -> int:
         from ..llm.dotenv import load_dotenv
 
         load_dotenv()
+        languages = (
+            [code.strip().lower() for code in args.languages.split(",") if code.strip()]
+            if args.languages else None
+        )
         transcriber = GroqTranscriber(
-            language=args.language, chunk_s=args.chunk_s or None, max_attempts=4
+            language=args.language,
+            allowed_languages=languages if not args.language else None,
+            chunk_s=args.chunk_s or None,
+            max_attempts=4,
         )
     elif args.asr:
         transcriber = FasterWhisperTranscriber(

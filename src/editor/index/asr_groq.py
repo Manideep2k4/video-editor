@@ -1,5 +1,5 @@
 ## WHY: Use Groq's free hosted Whisper for better multilingual timing
-## WHAT: Chunks audio, calls Groq Whisper, repairs timestamps and redacts keys
+## WHAT: Chunks audio, checks allowed languages, calls Groq Whisper and repairs timestamps
 ## RAISES: config/upload errors and errors for bad model replies
 ## CHANGE HERE: Chunking, retry policy and timestamp repair
 """Hosted Whisper on Groq's free tier (no GPU, much better on Telugu/Hindi than `small`).
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -84,6 +85,65 @@ def parse_words(payload: dict) -> list[Word]:
     return words
 
 
+_LANGUAGE_ALIASES = {
+    "en": "en", "eng": "en", "english": "en",
+    "hi": "hi", "hin": "hi", "hindi": "hi",
+    "te": "te", "tel": "te", "telugu": "te",
+    "kn": "kn", "kan": "kn", "kannada": "kn",
+    "ta": "ta", "tam": "ta", "tamil": "ta",
+    "ml": "ml", "mal": "ml", "malayalam": "ml",
+    "bn": "bn", "ben": "bn", "bengali": "bn",
+    "mr": "mr", "mar": "mr", "marathi": "mr",
+}
+_LANGUAGE_NAMES = {
+    "en": "english", "hi": "hindi", "te": "telugu", "kn": "kannada",
+    "ta": "tamil", "ml": "malayalam", "bn": "bengali", "mr": "marathi",
+}
+
+
+def _normalise_language(value: str | None) -> str | None:
+    """Accept an ISO code or a full language name and return a short code."""
+    if not value:
+        return None
+    key = str(value).strip().lower().replace("_", "-")
+    return _LANGUAGE_ALIASES.get(key, key or None)
+
+
+def _normalise_languages(values: list[str] | None) -> list[str]:
+    out: list[str] = []
+    for value in values or []:
+        code = _normalise_language(value)
+        if code and code not in out:
+            out.append(code)
+    return out
+
+
+def _language_label(value: str | None) -> str:
+    code = _normalise_language(value)
+    return _LANGUAGE_NAMES.get(code, code) if code else "unknown"
+
+
+def _detected_language(payload: dict) -> str | None:
+    for key in ("language", "detected_language"):
+        value = payload.get(key)
+        if value:
+            return _normalise_language(str(value))
+    return None
+
+
+def _score(payload: dict) -> tuple[bool, float]:
+    """Prefer mean avg_logprob; fall back to word count when it is absent."""
+    probs: list[float] = []
+    for segment in payload.get("segments") or []:
+        try:
+            probs.append(float(segment["avg_logprob"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if probs:
+        return True, sum(probs) / len(probs)
+    return False, float(len(parse_words(payload)))
+
+
 def plan_chunks(
     duration_s: float, silences: list, chunk_s: float, *, before: float = 6.0, after: float = 4.0
 ) -> list[tuple[float, float]]:
@@ -117,6 +177,7 @@ class GroqTranscriber:
         model: str = "whisper-large-v3",
         *,
         language: str | None = None,
+        allowed_languages: list[str] | None = None,
         transport: Transport = _post,
         timeout: float = 300.0,
         chunk_s: float | None = 25.0,
@@ -129,6 +190,7 @@ class GroqTranscriber:
         )
         self.model = model
         self.language = language
+        self.allowed_languages = [] if language else _normalise_languages(allowed_languages)
         self._transport = transport
         self._timeout = timeout
         self._max_attempts = max(1, max_attempts)
@@ -169,9 +231,37 @@ class GroqTranscriber:
                 self._extract_audio(path, audio, start, end)
                 data = Path(audio).read_bytes()
                 offset = start or 0.0
-                for w in self._request(data):
+                for w in self._transcribe_chunk(data, n + 1, start, end):
                     words.append(Word(w=w.w, s=w.s + offset, e=w.e + offset))
         return words
+
+    def _transcribe_chunk(
+        self, data: bytes, chunk_no: int, start: float | None, end: float | None
+    ) -> list[Word]:
+        payload, words = self._request_payload(data)
+        if self.language or not self.allowed_languages:
+            return words
+        detected = _detected_language(payload)
+        if detected in self.allowed_languages:
+            return words
+
+        best = None
+        for language in self.allowed_languages:
+            candidate, candidate_words = self._request_payload(data, language)
+            score = _score(candidate)
+            if best is None or score > best[0]:
+                best = (score, candidate_words, language)
+        if best is None:
+            return words
+
+        start_s = start or 0.0
+        end_s = end if end is not None else start_s
+        print(
+            f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
+            f"{_language_label(detected)}, using {_language_label(best[2])}",
+            file=sys.stderr,
+        )
+        return best[1]
 
     @staticmethod
     def _wait_s(response_headers: dict[str, str], attempt: int) -> float:
@@ -182,7 +272,12 @@ class GroqTranscriber:
             wait = 2.0**attempt
         return min(max(wait, 0.0), MAX_WAIT_S)
 
-    def _request(self, data: bytes) -> list[Word]:
+    def _request(self, data: bytes, language: str | None = None) -> list[Word]:
+        return self._request_payload(data, language)[1]
+
+    def _request_payload(
+        self, data: bytes, language: str | None = None
+    ) -> tuple[dict, list[Word]]:
         if len(data) > MAX_UPLOAD_BYTES:
             raise LLMError(
                 f"audio piece is {len(data) / 1e6:.0f} MB, over Groq's free upload limit; "
@@ -194,8 +289,9 @@ class GroqTranscriber:
             ("timestamp_granularities[]", "word"),
             ("temperature", "0"),
         ]
-        if self.language:
-            fields.append(("language", self.language))
+        forced = language if language is not None else self.language
+        if forced:
+            fields.append(("language", forced))
         body, content_type = _multipart(fields, "audio.flac", data)
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -211,7 +307,8 @@ class GroqTranscriber:
                 response_headers = {}
             if status == 200:
                 try:
-                    return parse_words(json.loads(text))
+                    payload = json.loads(text)
+                    return payload, parse_words(payload)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise LLMError("unexpected transcription response shape") from exc
             if status in (429, 500, 502, 503, 504) and attempt + 1 < self._max_attempts:
