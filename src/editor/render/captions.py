@@ -10,12 +10,18 @@ from ..edl import Edl
 
 
 def program_cues(edl: Edl) -> list[tuple[float, float, str]]:
-    """Captions in program time. A caption that spans a cut is split per clip."""
-    cues: list[tuple[float, float, str]] = []
+    """Captions in program time. A caption spanning a cut shows only in its first clip."""
+    spans = []
     offset = 0.0
     for clip in edl.clips:
-        for cap in edl.captions:
+        spans.append((offset, clip))
+        offset += clip.program_duration_s
+    cues: list[tuple[float, float, str]] = []
+    for cap in edl.captions:
+        for offset, clip in spans:
             if cap.source_id != clip.source_id:
+                continue
+            if not (clip.start <= cap.start < clip.end):
                 continue
             lo, hi = max(cap.start, clip.start), min(cap.end, clip.end)
             if hi > lo:
@@ -26,7 +32,7 @@ def program_cues(edl: Edl) -> list[tuple[float, float, str]]:
                         cap.text,
                     )
                 )
-        offset += clip.program_duration_s
+            break
     return sorted(cues)
 
 

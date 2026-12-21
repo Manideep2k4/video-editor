@@ -4,8 +4,10 @@
 ## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
 
-from editor.edl import AddCaptions, DeleteRange, SetOutput, apply_patch, validate_edl
+from editor.edl import AddCaptions, DeleteRange, Patch, SetOutput, apply_patch, validate_edl
+from editor.index import MediaIndex
 from editor.index.schema import Segment, Word
+from editor.render import program_cues
 from editor.tools import ToolContext, ToolError, run_tool, tool_schemas
 
 
@@ -38,6 +40,31 @@ def test_add_captions_groups_by_gap_and_word_count(edl, index):
     assert isinstance(op, AddCaptions)
     assert [c.text for c in op.captions] == ["So um today we", "build", "this works"]
     # "build" is split off by max_words, "this works" by the 5 second pause
+
+
+def test_add_captions_splits_a_caption_at_a_clip_boundary(edl):
+    idx = MediaIndex(
+        source_id="v1",
+        duration_s=20.0,
+        words=[Word(w="before", s=1.0, e=1.6), Word(w="after", s=2.05, e=2.5)],
+    )
+    cut = apply_patch(edl, Patch(ops=[DeleteRange(source_id="v1", start=1.5, end=2.0)]))
+    patch = run_tool("add_captions", {}, ToolContext(edl=cut, indexes={"v1": idx}))
+    captions = patch.ops[0].captions
+    assert [c.text for c in captions] == ["before", "after"]
+    assert [c.end for c in captions] == [pytest.approx(1.5), pytest.approx(2.5)]
+
+
+def test_add_captions_does_not_repeat_text_across_a_cut(edl):
+    idx = MediaIndex(
+        source_id="v1",
+        duration_s=20.0,
+        words=[Word(w="before", s=1.0, e=1.6), Word(w="after", s=2.05, e=2.5)],
+    )
+    cut = apply_patch(edl, Patch(ops=[DeleteRange(source_id="v1", start=1.5, end=2.0)]))
+    patch = run_tool("add_captions", {}, ToolContext(edl=cut, indexes={"v1": idx}))
+    texts = [text for _, _, text in program_cues(apply_patch(cut, patch))]
+    assert texts == ["before", "after"]
 
 
 def test_add_captions_clamps_a_late_asr_word_to_the_source_duration(edl, index):

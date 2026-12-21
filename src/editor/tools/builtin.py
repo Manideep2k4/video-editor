@@ -83,18 +83,30 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
         # validator rejects any caption beyond its source, so clamp at creation
         # instead of losing every caption over one late word.
         limit = durations.get(idx.source_id, idx.duration_s)
+        clips = sorted(
+            (c.start, c.end) for c in ctx.edl.clips if c.source_id == idx.source_id
+        )
+
+        def clip_of(t: float) -> int | None:
+            for i, (start, end) in enumerate(clips):
+                if start <= t < end:
+                    return i
+            return None
+
         group: list = []
+        group_clip: int | None = None
 
         def flush() -> None:
             if not group:
                 return
             start = group[0].s
             if start < limit:
+                clip_end = clips[group_clip][1] if group_clip is not None else limit
                 captions.append(
                     Caption(
                         source_id=idx.source_id,
                         start=start,
-                        end=min(group[-1].e, start + p.max_on_screen_s, limit),
+                        end=min(group[-1].e, start + p.max_on_screen_s, clip_end, limit),
                         text=" ".join(w.w for w in group),
                     )
                 )
@@ -103,9 +115,17 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
         for w in idx.words:
             if w.s >= limit:
                 continue
-            if group and (len(group) >= p.max_words or w.s - group[-1].e > p.max_gap_s):
+            current = clip_of(w.s)
+            if current is None:  # the word sits inside a deleted range
+                continue
+            if group and (
+                current != group_clip
+                or len(group) >= p.max_words
+                or w.s - group[-1].e > p.max_gap_s
+            ):
                 flush()
             group.append(w)
+            group_clip = current
         flush()
     return Patch(
         ops=[AddCaptions(captions=captions, replace=True)] if captions else [],

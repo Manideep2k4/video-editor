@@ -55,10 +55,12 @@ def test_srt_times_follow_the_cuts(edl):
     assert "00:00:06,000 --> 00:00:07,000" in to_srt(edl)
 
 
-def test_caption_spanning_a_cut_is_split(edl):
+def test_caption_spanning_a_cut_is_not_repeated(edl):
     edl.captions = [Caption(source_id="v1", start=4.0, end=9.0, text="across")]
     edl = apply_patch(edl, Patch(ops=[DeleteRange(source_id="v1", start=5, end=8)]))
-    assert len(program_cues(edl)) == 2
+    cues = program_cues(edl)
+    assert len(cues) == 1
+    assert cues[0] == (pytest.approx(4.0), pytest.approx(5.0), "across")
 
 
 @pytest.mark.skipif(
