@@ -43,7 +43,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `llm/jsonutil.py` | Shared JSON-object extraction for model replies (planner and highlights). |
 | `llm/providers.py` | Free/local provider presets and `client_from_env`. |
 | `preview/__init__.py` | Exports proxy render and inspection helpers. |
-| `preview/inspect.py` | ffprobe/ffmpeg signal checks on a proxy render → `Finding` data. |
+| `preview/inspect.py` | ffprobe/ffmpeg signal checks with clip-aware duration and freeze thresholds → findings. |
 | `preview/render.py` | Renders a low-resolution, 2 fps proxy of an EDL. |
 | `preview/schema.py` | `PreviewResult` data returned by a proxy render. |
 | `render/__init__.py` | Exports `build_command`, `program_cues`, `to_srt`. |
@@ -160,4 +160,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 195 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 198 passed, 1 warning; evals still PASS with no regressions.

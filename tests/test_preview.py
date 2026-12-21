@@ -57,7 +57,7 @@ def test_inspect_preview_reports_all_proxy_findings():
         width=180,
         height=102,
         has_audio=False,
-        frozen_spans=[[1.0, 1.7]],
+        frozen_spans=[[1.0, 3.2]],
         black_spans=[[2.0, 2.7]],
     )
     codes = [f["code"] for f in inspect_preview(edl, "p.mp4", preview=preview)]
@@ -97,6 +97,56 @@ def test_render_preview_uses_low_res_fast_settings(edl, tmp_path, monkeypatch):
     assert cmd[cmd.index("-preset") + 1] == "ultrafast"
     assert cmd[cmd.index("-crf") + 1] == "28"
     assert result.frames == 40
+
+
+def test_many_clips_tolerate_small_duration_mismatch():
+    edl = new_edl([Source(id="v1", path="v.mp4", duration_s=1.0)] * 14)
+    preview = PreviewResult(
+        path="p.mp4", duration_s=13.57, width=180, height=102, has_audio=True
+    )
+    codes = [
+        f["code"]
+        for f in inspect_preview(edl, "p.mp4", preview=preview, preview_fps=2)
+    ]
+    assert "render_duration_mismatch" not in codes
+
+
+def test_short_preview_freeze_warns_if_final_render_also_freezes():
+    edl = new_edl([Source(id="v1", path="v.mp4", duration_s=5.0)])
+    preview = PreviewResult(
+        path="p.mp4", duration_s=5.0, has_audio=True, frozen_spans=[[1.0, 1.7]]
+    )
+    plain = [f["code"] for f in inspect_preview(edl, "p.mp4", preview=preview, preview_fps=2)]
+    final = [
+        f["code"]
+        for f in inspect_preview(
+            edl, "p.mp4", preview=preview, preview_fps=2, final_frozen_spans=[[1.0, 2.0]]
+        )
+    ]
+    assert "frozen_preview" not in plain
+    assert "frozen_preview" in final
+
+
+@needs_ffmpeg
+def test_real_three_second_freeze_still_warns(tmp_path):
+    src = tmp_path / "frozen3.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-map", "0:v", "-map", "1:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(src),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    edl = new_edl([Source(id="v1", path=str(src), duration_s=3.0, has_audio=True)])
+    out = tmp_path / "preview3.mp4"
+    preview = render_preview(edl, out, fps=2, long_edge=180)
+    codes = [f["code"] for f in inspect_preview(edl, out, preview=preview, preview_fps=2)]
+    assert "frozen_preview" in codes
 
 
 @needs_ffmpeg

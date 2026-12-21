@@ -1,7 +1,7 @@
 ## WHY: Catch obvious render failures cheaply before final encoding
 ## WHAT: Runs ffprobe/ffmpeg signal checks and returns Finding-ready data
 ## RAISES: no raises; tool failures are recorded as warnings/errors in data
-## CHANGE HERE: Signal filters, thresholds and finding codes
+## CHANGE HERE: Signal filters, clip-aware thresholds and finding codes
 """ffprobe/ffmpeg signal checks on a cheap proxy render.
 
 Findings are plain dictionaries so the preview package never imports the agent
@@ -23,6 +23,16 @@ from .schema import PreviewResult
 FREEZE_MIN_S = 0.5
 BLACK_MIN_S = 0.5
 DURATION_TOLERANCE_S = 0.25
+
+
+def duration_tolerance(clips: int, preview_fps: float) -> float:
+    """Allow more drift for timelines with many short clips at a low proxy fps."""
+    return max(DURATION_TOLERANCE_S, clips * 0.5 / (preview_fps or 2.0))
+
+
+def freeze_min(preview_fps: float) -> float:
+    """At 2 fps a freeze must last at least 2 seconds to count as a defect."""
+    return 2.0 * (1.0 / (preview_fps or 2.0)) * 2
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -108,7 +118,9 @@ def inspect_preview(
     path: str | Path,
     *,
     preview: PreviewResult | None = None,
-    tolerance_s: float = DURATION_TOLERANCE_S,
+    preview_fps: float = 2.0,
+    final_frozen_spans: list[list[float]] | None = None,
+    tolerance_s: float | None = None,
     ffmpeg: str = "ffmpeg",
     ffprobe: str = "ffprobe",
 ) -> list[dict]:
@@ -120,17 +132,33 @@ def inspect_preview(
         )
         preview = PreviewResult(path=str(path), **meta, **scan)
 
+    tolerance = (
+        tolerance_s
+        if tolerance_s is not None
+        else duration_tolerance(len(edl.clips), preview_fps)
+    )
     found: list[dict] = []
 
     def add(code: str, message: str) -> None:
         found.append({"severity": "warn", "code": code, "message": message})
 
-    if abs(preview.duration_s - edl.duration_s) > tolerance_s:
+    if abs(preview.duration_s - edl.duration_s) > tolerance:
         add(
             "render_duration_mismatch",
             f"preview is {preview.duration_s:.2f}s but the timeline is {edl.duration_s:.2f}s",
         )
-    frozen = max([e - s for s, e in preview.frozen_spans] or [0.0])
+
+    minimum = freeze_min(preview_fps)
+    candidate_spans = []
+    for span in preview.frozen_spans:
+        long_enough = span[1] - span[0] >= minimum
+        in_final = any(
+            span[0] <= final[1] and final[0] <= span[1]
+            for final in (final_frozen_spans or [])
+        )
+        if long_enough or in_final:
+            candidate_spans.append(span)
+    frozen = max([e - s for s, e in candidate_spans] or [0.0])
     if frozen >= FREEZE_MIN_S:
         add("frozen_preview", f"preview has a frozen stretch of {frozen:.1f}s")
     black = max([e - s for s, e in preview.black_spans] or [0.0])
@@ -140,7 +168,7 @@ def inspect_preview(
         add("missing_audio", "the preview has no audio stream")
 
     for start, end, _ in program_cues(edl):
-        if start < -tolerance_s or end > preview.duration_s + tolerance_s:
+        if start < -tolerance or end > preview.duration_s + tolerance:
             add(
                 "caption_out_of_range",
                 f"a caption ends at {end:.2f}s but the preview is only {preview.duration_s:.2f}s",
