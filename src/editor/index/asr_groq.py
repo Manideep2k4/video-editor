@@ -1,5 +1,5 @@
 ## WHY: Use Groq's free hosted Whisper for better multilingual timing
-## WHAT: Chunks audio, checks languages/models, calls Groq Whisper and repairs timestamps
+## WHAT: Chunks audio, checks language scripts/models, calls Groq Whisper and repairs timestamps
 ## RAISES: config/upload errors and errors for bad model replies
 ## CHANGE HERE: Chunking, retry policy, model agreement and timestamp repair
 """Hosted Whisper on Groq's free tier (no GPU, much better on Telugu/Hindi than `small`).
@@ -96,11 +96,18 @@ _LANGUAGE_ALIASES = {
     "ml": "ml", "mal": "ml", "malayalam": "ml",
     "bn": "bn", "ben": "bn", "bengali": "bn",
     "mr": "mr", "mar": "mr", "marathi": "mr",
+    "gu": "gu", "guj": "gu", "gujarati": "gu",
+    "pa": "pa", "pan": "pa", "punjabi": "pa",
+    "or": "or", "ori": "or", "odia": "or",
+    "latin": "latin", "lat": "latin", "la": "latin",
 }
 _LANGUAGE_NAMES = {
     "en": "english", "hi": "hindi", "te": "telugu", "kn": "kannada",
     "ta": "tamil", "ml": "malayalam", "bn": "bengali", "mr": "marathi",
+    "gu": "gujarati", "pa": "punjabi", "or": "odia", "latin": "latin",
 }
+_INDIC_LANGS = {"te", "kn", "ml", "ta", "hi", "mr", "bn", "gu", "pa", "or"}
+_LATIN_LANGS = {"en", "latin"}
 
 
 def _normalise_language(value: str | None) -> str | None:
@@ -123,6 +130,17 @@ def _normalise_languages(values: list[str] | None) -> list[str]:
 def _language_label(value: str | None) -> str:
     code = _normalise_language(value)
     return _LANGUAGE_NAMES.get(code, code) if code else "unknown"
+
+
+def _same_script_candidates(detected: str | None, allowed: list[str]) -> list[str]:
+    """Only retry in the detected script family; never let English win on Indic speech."""
+    if detected is None:
+        return list(allowed)
+    if detected in _INDIC_LANGS:
+        return [code for code in allowed if code in _INDIC_LANGS]
+    if detected in _LATIN_LANGS:
+        return [code for code in allowed if code in _LATIN_LANGS]
+    return [code for code in allowed if code not in _LATIN_LANGS]
 
 
 def _detected_language(payload: dict) -> str | None:
@@ -268,8 +286,20 @@ class GroqTranscriber:
         if detected in self.allowed_languages:
             return payload, words
 
+        candidates = _same_script_candidates(detected, self.allowed_languages)
+        if not candidates:
+            start_s = start or 0.0
+            end_s = end if end is not None else start_s
+            print(
+                f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
+                f"{_language_label(detected)}, no allowed language of that script; "
+                "keeping original",
+                file=sys.stderr,
+            )
+            return payload, words
+
         best = None
-        for language in self.allowed_languages:
+        for language in candidates:
             candidate, candidate_words = self._request_payload(data, language)
             score = _score(candidate)
             if best is None or score > best[0]:

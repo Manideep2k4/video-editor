@@ -279,3 +279,62 @@ def test_verify_model_repeated_429_skips_second_pass(capsys):
     assert [w.w for w in out] == ["a"]
     assert waits == [1.0]
     assert "repeated 429" in capsys.readouterr().err
+
+
+def test_kannada_chunk_never_requests_english():
+    replies = iter([
+        _reply(["kn"], language="kannada", probs=[-1.5]),
+        _reply(["te1"], language="telugu", probs=[-0.3]),
+        _reply(["hi1", "hi2"], language="hindi", probs=[-0.2, -0.2]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert seen == [None, "te", "hi"]
+    assert [w.w for w in out] == ["hi1", "hi2"]
+
+
+def test_english_detected_is_untouched():
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return _reply(["hello"], language="english")
+
+    out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert seen == [None]
+    assert [w.w for w in out] == ["hello"]
+
+
+def test_latin_script_detected_still_allows_english(capsys):
+    replies = iter([
+        _reply(["kn"], language="latin"),
+        _reply(["en1"], language="english", probs=[-0.1]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    out = _t(transport, allowed_languages=["te", "en"]).transcribe("v.mp4")
+    assert seen == [None, "en"]
+    assert [w.w for w in out] == ["en1"]
+    assert "detected latin, using english" in capsys.readouterr().err
+
+
+def test_no_indic_allowed_keeps_original_with_warning(capsys):
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return _reply(["kn"], language="kannada")
+
+    out = _t(transport, allowed_languages=["en"]).transcribe("v.mp4")
+    assert seen == [None]
+    assert [w.w for w in out] == ["kn"]
+    assert "no allowed language of that script" in capsys.readouterr().err
