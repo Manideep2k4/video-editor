@@ -24,6 +24,24 @@ def test_cut_silence_keeps_padding_and_skips_short_gaps(edl, index):
     assert (op.start, op.end) == (pytest.approx(3.15), pytest.approx(7.35))
 
 
+def test_cut_silence_shrinks_a_range_that_overlaps_a_word(edl, index):
+    index.words.append(Word(w="overlap", s=7.0, e=7.6))
+    patch = run_tool("cut_silence", {"min_gap_s": 0.6, "keep_s": 0.15}, ctx(edl, index))
+    assert [(o.start, o.end) for o in patch.ops] == [(pytest.approx(3.15), pytest.approx(7.0))]
+
+
+def test_cut_silence_drops_a_range_swallowed_by_a_word(edl, index):
+    index.words = [Word(w="wide", s=2.0, e=7.4)]
+    patch = run_tool("cut_silence", {"min_gap_s": 0.6, "keep_s": 0.15}, ctx(edl, index))
+    assert patch.ops == []
+
+
+def test_cut_silence_without_a_transcript_keeps_the_original_range(edl, index):
+    index.words = []
+    patch = run_tool("cut_silence", {"min_gap_s": 0.6, "keep_s": 0.15}, ctx(edl, index))
+    assert [(o.start, o.end) for o in patch.ops] == [(pytest.approx(3.15), pytest.approx(7.35))]
+
+
 def test_cut_silence_with_nothing_to_cut_returns_no_ops(edl, index):
     patch = run_tool("cut_silence", {"min_gap_s": 30}, ctx(edl, index))
     assert patch.ops == []

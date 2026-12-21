@@ -35,6 +35,18 @@ def cut_silence(ctx: ToolContext, p: CutSilenceParams) -> Patch:
             if sp.e - sp.s < p.min_gap_s:
                 continue
             start, end = sp.s + p.keep_s, sp.e - p.keep_s
+            # Never cut through a transcript word: grow the kept pause on
+            # whichever side a word crosses. With no transcript, keep the
+            # original padding exactly as before.
+            for w in sorted(idx.words, key=lambda w: w.s):
+                if w.e <= start or w.s >= end:
+                    continue
+                if w.s <= start:
+                    start = w.e
+                else:
+                    end = w.s
+                if end <= start:
+                    break
             if end - start >= MIN_CLIP_S:
                 ops.append(DeleteRange(source_id=idx.source_id, start=start, end=end))
     return Patch(ops=ops, note=f"cut {len(ops)} silent gaps of {p.min_gap_s}s or more")
