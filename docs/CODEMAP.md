@@ -21,7 +21,8 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `edl/schema.py` | EDL data model (`Source`, `Clip`, `Caption`, `Output`) and timing constants. |
 | `edl/validator.py` | Hard checks an EDL must pass before it is saved or rendered. |
 | `index/__init__.py` | Exports `MediaIndex`, its fields and ASR/VAD/silence helpers. |
-| `index/__main__.py` | CLI for `python -m editor.index`: build an index with ASR, VAD, faces and highlights. |
+| `index/__main__.py` | CLI for `python -m editor.index`: build an index with ASR, VAD, faces, highlights and optional supplied transcript. |
+| `index/align_text.py` | Pure NFC/punctuation-insensitive word alignment (difflib) onto ASR timings; `.txt`/`.srt` parsing. |
 | `index/asr.py` | Local faster-whisper word-level transcriber (optional extra). |
 | `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, retries, timestamp repair, key-safe errors. |
 | `index/face_detect/__init__.py` | Exports detector contract, detectors, frame reader and tracker. |
@@ -69,6 +70,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `tests/test_agent.py` | Tool order, clarification, no-op steps and preview-driven repair. |
 | `tests/test_agent_cli.py` | Agent CLI output and `.env` parsing. |
 | `tests/test_api.py` | In-memory API chat/undo and 404 handling. |
+| `tests/test_align_text.py` | Transcript parsing, NFC alignment, interpolation, low-match warning and CLI flag. |
 | `tests/test_asr.py` | Local transcriber, index build and index CLI. |
 | `tests/test_asr_groq.py` | Groq words, request shape, retries, chunking and key-safe errors. |
 | `tests/test_captions_gap.py` | Caption length, transcript gap and Whisper loop cleanup. |
@@ -156,4 +158,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 178 passed, 1 warning; evals still PASS with no regressions.

@@ -29,6 +29,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default="large-v3-turbo")
     parser.add_argument("--language", default=None)
     parser.add_argument(
+        "--transcript", default=None, metavar="FILE",
+        help="UTF-8 .txt or .srt with the correct words; ASR supplies only the timings",
+    )
+    parser.add_argument(
         "--languages", default=None,
         help="groq engine: comma-separated ISO codes allowed for detected speech, e.g. te,hi,en",
     )
@@ -70,6 +74,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out", default=None)
     args = parser.parse_args(argv)
 
+    supplied = None
+    if args.transcript:
+        from .align_text import parse_transcript
+
+        path = Path(args.transcript)
+        try:
+            supplied = parse_transcript(
+                path.read_text(encoding="utf-8"), is_srt=path.suffix.lower() == ".srt"
+            )
+        except ValueError as exc:
+            print(f"transcript error: {exc}", file=sys.stderr)
+            return 1
+
     transcriber = None
     if args.asr and args.engine == "groq":
         from ..llm.dotenv import load_dotenv
@@ -91,6 +108,20 @@ def main(argv: list[str] | None = None) -> int:
         )
     print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     index = build_index(args.source_id, args.video, transcriber, use_vad=args.vad)
+    if supplied is not None:
+        from .align_text import align_transcript
+
+        index.words, matched = align_transcript(index.words, supplied)
+        pct = 100.0 * matched / len(supplied)
+        print(
+            f"transcript: {matched}/{len(supplied)} words matched ASR ({pct:.0f}%)",
+            file=sys.stderr,
+        )
+        if pct < 40.0:
+            print(
+                "WARNING: transcript may not match the audio; check the file and --language",
+                file=sys.stderr,
+            )
     from .pipeline import transcript_gap
 
     gap = transcript_gap(index)
