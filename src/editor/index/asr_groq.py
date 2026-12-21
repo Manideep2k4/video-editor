@@ -218,6 +218,10 @@ class GroqTranscriber:
         self.language = language
         self.allowed_languages = [] if language else _normalise_languages(allowed_languages)
         self.verify_model = verify_model
+        self._agree_chunks = 0
+        self._agree_words = 0
+        self._agree_matches = 0
+        self._agree_excluded = 0
         self._transport = transport
         self._timeout = timeout
         self._max_attempts = max(1, max_attempts)
@@ -251,6 +255,7 @@ class GroqTranscriber:
     def transcribe(self, path: str) -> list[Word]:
         if not self.api_key:
             raise LLMError("Groq transcription needs GROQ_API_KEY (put it in .env)")
+        self._agree_chunks = self._agree_words = self._agree_matches = self._agree_excluded = 0
         words: list[Word] = []
         with tempfile.TemporaryDirectory() as tmp:
             for n, (start, end) in enumerate(self._chunks(path)):
@@ -266,14 +271,16 @@ class GroqTranscriber:
                         Word(w=w.w, s=w.s + offset, e=w.e + offset, agree=w.agree)
                     )
         if self.verify_model:
-            decided = [w for w in words if w.agree is not None]
-            if decided:
-                pct = 100.0 * sum(1 for w in decided if w.agree) / len(decided)
-                print(
-                    f"model agreement, not accuracy: {pct:.0f}% of words agree "
-                    f"({self.verify_model})",
-                    file=sys.stderr,
-                )
+            if self._agree_words:
+                pct = 100.0 * self._agree_matches / self._agree_words
+                summary = f"{pct:.0f}% of words agree over {self._agree_chunks} same-language chunks"
+            else:
+                summary = "no same-language chunks"
+            print(
+                f"model agreement, not accuracy: {summary} ({self.verify_model}); "
+                f"excluded {self._agree_excluded} chunks",
+                file=sys.stderr,
+            )
         return words
 
     def _transcribe_chunk(
@@ -324,11 +331,18 @@ class GroqTranscriber:
                 data, model=self.verify_model
             )
         except LLMError as exc:
+            self._agree_excluded += 1
             reason = "repeated 429" if "rate limited" in str(exc) else str(exc)
             print(
                 f"chunk {chunk_no}: model agreement skipped ({reason}), keeping first model",
                 file=sys.stderr,
             )
+            return words
+
+        first_lang = _detected_language(payload)
+        second_lang = _detected_language(other_payload)
+        if not first_lang or not second_lang or first_lang != second_lang:
+            self._agree_excluded += 1
             return words
 
         first = [normalise_token(w.w) for w in words]
@@ -352,6 +366,9 @@ class GroqTranscriber:
         flags = second_flags if use_second else first_flags
         for word, flag in zip(chosen, flags):
             word.agree = flag
+        self._agree_chunks += 1
+        self._agree_words += len(flags)
+        self._agree_matches += sum(flags)
         return chosen
 
     @staticmethod

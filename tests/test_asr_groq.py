@@ -211,8 +211,8 @@ def _model_value(body):
 
 def test_verify_model_full_agreement(capsys):
     replies = iter([
-        _reply(["one", "two"], probs=[-0.4, -0.4]),
-        _reply(["one", "two"], probs=[-0.9, -0.9]),
+        _reply(["one", "two"], language="telugu", probs=[-0.4, -0.4]),
+        _reply(["one", "two"], language="telugu", probs=[-0.9, -0.9]),
     ])
     seen = []
 
@@ -229,8 +229,8 @@ def test_verify_model_full_agreement(capsys):
 
 def test_verify_model_partial_disagreement_keeps_higher_logprob_model(capsys):
     replies = iter([
-        _reply(["one", "wrong", "three"], probs=[-0.8] * 3),
-        _reply(["one", "right", "three"], probs=[-0.2] * 3),
+        _reply(["one", "wrong", "three"], language="telugu", probs=[-0.8] * 3),
+        _reply(["one", "right", "three"], language="telugu", probs=[-0.2] * 3),
     ])
     out = _t(lambda *a: next(replies), verify_model="verify-m").transcribe("v.mp4")
     assert [w.w for w in out] == ["one", "right", "three"]
@@ -240,8 +240,8 @@ def test_verify_model_partial_disagreement_keeps_higher_logprob_model(capsys):
 
 def test_verify_model_partial_disagreement_can_keep_first_model(capsys):
     replies = iter([
-        _reply(["one", "right", "three"], probs=[-0.1] * 3),
-        _reply(["one", "wrong", "three"], probs=[-0.9] * 3),
+        _reply(["one", "right", "three"], language="telugu", probs=[-0.1] * 3),
+        _reply(["one", "wrong", "three"], language="telugu", probs=[-0.9] * 3),
     ])
     out = _t(lambda *a: next(replies), verify_model="verify-m").transcribe("v.mp4")
     assert [w.w for w in out] == ["one", "right", "three"]
@@ -338,3 +338,20 @@ def test_no_indic_allowed_keeps_original_with_warning(capsys):
     assert seen == [None]
     assert [w.w for w in out] == ["kn"]
     assert "no allowed language of that script" in capsys.readouterr().err
+
+
+def test_agreement_excludes_chunks_with_different_detected_languages(capsys):
+    replies = iter([
+        _reply(["a", "b"], language="telugu", probs=[-0.2, -0.2]),
+        _reply(["a", "X"], language="telugu", probs=[-0.9, -0.9]),
+        _reply(["kn"], language="kannada", probs=[-0.1]),
+        _reply(["en"], language="english", probs=[-0.9]),
+    ])
+    t = _t(lambda *a: next(replies), verify_model="verify-m")
+    t._chunks = lambda path: [(0.0, 25.0), (25.0, 50.0)]
+    out = t.transcribe("v.mp4")
+    assert [w.w for w in out] == ["a", "b", "kn"]
+    assert [w.agree for w in out] == [True, False, None]
+    err = capsys.readouterr().err
+    assert "50% of words agree over 1 same-language chunks" in err
+    assert "excluded 1 chunks" in err
