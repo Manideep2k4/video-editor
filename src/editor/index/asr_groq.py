@@ -1,7 +1,7 @@
 ## WHY: Use Groq's free hosted Whisper for better multilingual timing
-## WHAT: Chunks audio, checks allowed languages, calls Groq Whisper and repairs timestamps
+## WHAT: Chunks audio, checks languages/models, calls Groq Whisper and repairs timestamps
 ## RAISES: config/upload errors and errors for bad model replies
-## CHANGE HERE: Chunking, retry policy and timestamp repair
+## CHANGE HERE: Chunking, retry policy, model agreement and timestamp repair
 """Hosted Whisper on Groq's free tier (no GPU, much better on Telugu/Hindi than `small`).
 
     python -m editor.index video.mp4 --asr --engine groq --vad -o main.index.json
@@ -13,6 +13,7 @@ chunking (not built yet; the error says so).
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import subprocess
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..llm.client import LLMError
+from .align_text import normalise_token
 from .schema import Word
 
 URL = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -131,16 +133,21 @@ def _detected_language(payload: dict) -> str | None:
     return None
 
 
-def _score(payload: dict) -> tuple[bool, float]:
-    """Prefer mean avg_logprob; fall back to word count when it is absent."""
+def _mean_logprob(payload: dict) -> float | None:
     probs: list[float] = []
     for segment in payload.get("segments") or []:
         try:
             probs.append(float(segment["avg_logprob"]))
         except (KeyError, TypeError, ValueError):
             continue
-    if probs:
-        return True, sum(probs) / len(probs)
+    return sum(probs) / len(probs) if probs else None
+
+
+def _score(payload: dict) -> tuple[bool, float]:
+    """Prefer mean avg_logprob; fall back to word count when it is absent."""
+    prob = _mean_logprob(payload)
+    if prob is not None:
+        return True, prob
     return False, float(len(parse_words(payload)))
 
 
@@ -178,6 +185,7 @@ class GroqTranscriber:
         *,
         language: str | None = None,
         allowed_languages: list[str] | None = None,
+        verify_model: str | None = None,
         transport: Transport = _post,
         timeout: float = 300.0,
         chunk_s: float | None = 25.0,
@@ -191,6 +199,7 @@ class GroqTranscriber:
         self.model = model
         self.language = language
         self.allowed_languages = [] if language else _normalise_languages(allowed_languages)
+        self.verify_model = verify_model
         self._transport = transport
         self._timeout = timeout
         self._max_attempts = max(1, max_attempts)
@@ -231,37 +240,89 @@ class GroqTranscriber:
                 self._extract_audio(path, audio, start, end)
                 data = Path(audio).read_bytes()
                 offset = start or 0.0
-                for w in self._transcribe_chunk(data, n + 1, start, end):
-                    words.append(Word(w=w.w, s=w.s + offset, e=w.e + offset))
+                payload, chunk_words = self._transcribe_chunk(data, n + 1, start, end)
+                if self.verify_model:
+                    chunk_words = self._verify_chunk(payload, chunk_words, data, n + 1)
+                for w in chunk_words:
+                    words.append(
+                        Word(w=w.w, s=w.s + offset, e=w.e + offset, agree=w.agree)
+                    )
+        if self.verify_model:
+            decided = [w for w in words if w.agree is not None]
+            if decided:
+                pct = 100.0 * sum(1 for w in decided if w.agree) / len(decided)
+                print(
+                    f"model agreement, not accuracy: {pct:.0f}% of words agree "
+                    f"({self.verify_model})",
+                    file=sys.stderr,
+                )
         return words
 
     def _transcribe_chunk(
         self, data: bytes, chunk_no: int, start: float | None, end: float | None
-    ) -> list[Word]:
+    ) -> tuple[dict, list[Word]]:
         payload, words = self._request_payload(data)
         if self.language or not self.allowed_languages:
-            return words
+            return payload, words
         detected = _detected_language(payload)
         if detected in self.allowed_languages:
-            return words
+            return payload, words
 
         best = None
         for language in self.allowed_languages:
             candidate, candidate_words = self._request_payload(data, language)
             score = _score(candidate)
             if best is None or score > best[0]:
-                best = (score, candidate_words, language)
+                best = (score, candidate, candidate_words, language)
         if best is None:
-            return words
+            return payload, words
 
         start_s = start or 0.0
         end_s = end if end is not None else start_s
         print(
             f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
-            f"{_language_label(detected)}, using {_language_label(best[2])}",
+            f"{_language_label(detected)}, using {_language_label(best[3])}",
             file=sys.stderr,
         )
-        return best[1]
+        return best[1], best[2]
+
+    def _verify_chunk(
+        self, payload: dict, words: list[Word], data: bytes, chunk_no: int
+    ) -> list[Word]:
+        try:
+            other_payload, other_words = self._request_payload(
+                data, model=self.verify_model
+            )
+        except LLMError as exc:
+            reason = "repeated 429" if "rate limited" in str(exc) else str(exc)
+            print(
+                f"chunk {chunk_no}: model agreement skipped ({reason}), keeping first model",
+                file=sys.stderr,
+            )
+            return words
+
+        first = [normalise_token(w.w) for w in words]
+        second = [normalise_token(w.w) for w in other_words]
+        first_flags = [False] * len(words)
+        second_flags = [False] * len(other_words)
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            None, first, second, autojunk=False
+        ).get_opcodes():
+            if tag == "equal":
+                for offset in range(i2 - i1):
+                    first_flags[i1 + offset] = True
+                    second_flags[j1 + offset] = True
+
+        first_prob = _mean_logprob(payload)
+        second_prob = _mean_logprob(other_payload)
+        use_second = second_prob is not None and (
+            first_prob is None or second_prob > first_prob
+        )
+        chosen = other_words if use_second else words
+        flags = second_flags if use_second else first_flags
+        for word, flag in zip(chosen, flags):
+            word.agree = flag
+        return chosen
 
     @staticmethod
     def _wait_s(response_headers: dict[str, str], attempt: int) -> float:
@@ -272,11 +333,13 @@ class GroqTranscriber:
             wait = 2.0**attempt
         return min(max(wait, 0.0), MAX_WAIT_S)
 
-    def _request(self, data: bytes, language: str | None = None) -> list[Word]:
-        return self._request_payload(data, language)[1]
+    def _request(
+        self, data: bytes, language: str | None = None, model: str | None = None
+    ) -> list[Word]:
+        return self._request_payload(data, language, model)[1]
 
     def _request_payload(
-        self, data: bytes, language: str | None = None
+        self, data: bytes, language: str | None = None, model: str | None = None
     ) -> tuple[dict, list[Word]]:
         if len(data) > MAX_UPLOAD_BYTES:
             raise LLMError(
@@ -284,7 +347,7 @@ class GroqTranscriber:
                 "use a smaller --chunk-s"
             )
         fields = [
-            ("model", self.model),
+            ("model", model or self.model),
             ("response_format", "verbose_json"),
             ("timestamp_granularities[]", "word"),
             ("temperature", "0"),

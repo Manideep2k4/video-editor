@@ -1,5 +1,5 @@
 ## WHY: Lock down one area of behaviour so refactors stay safe
-## WHAT: Groq words, request shape, retries, chunking and key-safe errors
+## WHAT: Groq words, request shape, retries, chunking, languages and model agreement
 ## RAISES: assertion failures identify the broken rule
 ## CHANGE HERE: Add cases next to the matching behaviour
 import json
@@ -192,3 +192,90 @@ def test_single_language_ignores_allowed_list():
     out = _t(transport, language="te", allowed_languages=["hi"]).transcribe("v.mp4")
     assert [w.w for w in out] == ["ok"]
     assert seen == ["te"]
+
+
+def test_old_word_json_without_agreement_still_loads():
+    from editor.index.schema import Word
+
+    assert Word.model_validate({"w": "a", "s": 0.0, "e": 0.2}).agree is None
+
+
+def _model_value(body):
+    marker = b'name="model"\r\n\r\n'
+    pos = body.find(marker)
+    if pos < 0:
+        return None
+    pos += len(marker)
+    return body[pos:body.find(b"\r\n", pos)].decode()
+
+
+def test_verify_model_full_agreement(capsys):
+    replies = iter([
+        _reply(["one", "two"], probs=[-0.4, -0.4]),
+        _reply(["one", "two"], probs=[-0.9, -0.9]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_model_value(body))
+        return next(replies)
+
+    out = _t(transport, verify_model="verify-m").transcribe("v.mp4")
+    assert seen == ["whisper-large-v3", "verify-m"]
+    assert [w.w for w in out] == ["one", "two"]
+    assert [w.agree for w in out] == [True, True]
+    assert "model agreement, not accuracy: 100% of words agree" in capsys.readouterr().err
+
+
+def test_verify_model_partial_disagreement_keeps_higher_logprob_model(capsys):
+    replies = iter([
+        _reply(["one", "wrong", "three"], probs=[-0.8] * 3),
+        _reply(["one", "right", "three"], probs=[-0.2] * 3),
+    ])
+    out = _t(lambda *a: next(replies), verify_model="verify-m").transcribe("v.mp4")
+    assert [w.w for w in out] == ["one", "right", "three"]
+    assert [w.agree for w in out] == [True, False, True]
+    assert "67% of words agree" in capsys.readouterr().err
+
+
+def test_verify_model_partial_disagreement_can_keep_first_model(capsys):
+    replies = iter([
+        _reply(["one", "right", "three"], probs=[-0.1] * 3),
+        _reply(["one", "wrong", "three"], probs=[-0.9] * 3),
+    ])
+    out = _t(lambda *a: next(replies), verify_model="verify-m").transcribe("v.mp4")
+    assert [w.w for w in out] == ["one", "right", "three"]
+    assert [w.agree for w in out] == [True, False, True]
+
+
+def test_verify_model_failure_keeps_first_result(capsys):
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        model = _model_value(body)
+        seen.append(model)
+        if model == "verify-m":
+            return 500, "boom"
+        return _reply(["one", "two"], probs=[-0.3, -0.3])
+
+    out = _t(transport, verify_model="verify-m").transcribe("v.mp4")
+    assert seen == ["whisper-large-v3", "verify-m"]
+    assert [w.w for w in out] == ["one", "two"]
+    assert all(w.agree is None for w in out)
+    assert "model agreement skipped" in capsys.readouterr().err
+
+
+def test_verify_model_repeated_429_skips_second_pass(capsys):
+    waits = []
+
+    def transport(url, headers, body, timeout):
+        if _model_value(body) == "verify-m":
+            return 429, {"Retry-After": "1"}, "slow down"
+        return _reply(["a"], probs=[-0.2])
+
+    out = _t(
+        transport, verify_model="verify-m", max_attempts=2, sleep=waits.append
+    ).transcribe("v.mp4")
+    assert [w.w for w in out] == ["a"]
+    assert waits == [1.0]
+    assert "repeated 429" in capsys.readouterr().err

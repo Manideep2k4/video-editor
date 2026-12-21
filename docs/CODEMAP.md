@@ -21,10 +21,10 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `edl/schema.py` | EDL data model (`Source`, `Clip`, `Caption`, `Output`) and timing constants. |
 | `edl/validator.py` | Hard checks an EDL must pass before it is saved or rendered. |
 | `index/__init__.py` | Exports `MediaIndex`, its fields and ASR/VAD/silence helpers. |
-| `index/__main__.py` | CLI for `python -m editor.index`: build an index with ASR, VAD, faces, highlights and optional supplied transcript. |
+| `index/__main__.py` | CLI for `python -m editor.index`: ASR, optional supplied transcript, VAD, faces, highlights and second-model agreement. |
 | `index/align_text.py` | Pure NFC/punctuation-insensitive word alignment (difflib) onto ASR timings; `.txt`/`.srt` parsing. |
 | `index/asr.py` | Local faster-whisper word-level transcriber (optional extra). |
-| `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, retries, timestamp repair, key-safe errors. |
+| `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, retries, allowed languages, second-model agreement, timestamp repair. |
 | `index/face_detect/__init__.py` | Exports detector contract, detectors, frame reader and tracker. |
 | `index/face_detect/base.py` | `VideoFrame`, `Detection` and the `FaceDetector` protocol. |
 | `index/face_detect/detectors.py` | Haar default detector and optional MediaPipe Tasks/legacy detectors. |
@@ -33,7 +33,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/faces.py` | `analyze_faces` (samples, detects, tracks) and old `detect_faces` wrapper. |
 | `index/highlights.py` | Splits the transcript, LLM-scores segments, picks a reel window; also a CLI. |
 | `index/pipeline.py` | `build_index`: probe, optional ASR, silences, fillers, transcript gap. |
-| `index/schema.py` | `MediaIndex` JSON shape: words, silences, fillers, shots, faces, tracks, highlights. |
+| `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`), silences, fillers, shots, faces, tracks, highlights. |
 | `index/silence.py` | Parses ffmpeg `silencedetect` output into `Span`s. |
 | `index/vad.py` | Silero VAD speech spans → silence spans. |
 | `llm/__init__.py` | Exports chat client, errors and provider/env config. |
@@ -72,7 +72,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `tests/test_api.py` | In-memory API chat/undo and 404 handling. |
 | `tests/test_align_text.py` | Transcript parsing, NFC alignment, interpolation, low-match warning and CLI flag. |
 | `tests/test_asr.py` | Local transcriber, index build and index CLI. |
-| `tests/test_asr_groq.py` | Groq words, request shape, retries, chunking and key-safe errors. |
+| `tests/test_asr_groq.py` | Groq words, request shape, retries, chunking, languages, model agreement and key-safe errors. |
 | `tests/test_captions_gap.py` | Caption length, transcript gap and Whisper loop cleanup. |
 | `tests/test_edl.py` | New EDL and validator rules. |
 | `tests/test_evals_metrics.py` | Unit tests for every pure metric and threshold rule. |
@@ -158,4 +158,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 178 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 184 passed, 1 warning; evals still PASS with no regressions.

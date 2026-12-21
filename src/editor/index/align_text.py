@@ -81,6 +81,7 @@ def align_transcript(
     matcher = difflib.SequenceMatcher(None, asr_norm, supplied_norm, autojunk=False)
 
     times: list[tuple[float, float] | None] = [None] * len(supplied_words)
+    agrees: list[bool | None] = [None] * len(supplied_words)
     matched = 0
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag != "equal":
@@ -88,13 +89,16 @@ def align_transcript(
         for offset in range(i2 - i1):
             timed = asr_words[i1 + offset]
             times[j1 + offset] = (timed.s, timed.e)
+            agrees[j1 + offset] = timed.agree
             matched += 1
 
     durations = [max(w.e - w.s, 0.01) for w in asr_words]
     step = sum(durations) / len(durations) if durations else 0.3
     start = asr_words[0].s if asr_words else 0.0
     aligned = [
-        Word(w=str(word), s=s, e=e)
-        for word, (s, e) in zip(supplied_words, _interpolate(times, step, start))
+        Word(w=str(word), s=s, e=e, agree=agrees[n])
+        for n, (word, (s, e)) in enumerate(
+            zip(supplied_words, _interpolate(times, step, start))
+        )
     ]
     return aligned, matched

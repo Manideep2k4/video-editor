@@ -39,6 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--engine", default="local", choices=["local", "groq"],
                         help="local = faster-whisper on this PC; groq = hosted Whisper (free tier)")
     parser.add_argument(
+        "--verify-model", default=None, metavar="MODEL",
+        help="groq engine: second free model for word agreement, e.g. whisper-large-v3-turbo",
+    )
+    parser.add_argument(
         "--chunk-s", type=float, default=25.0,
         help="groq engine: transcribe in pieces of about this many seconds, each detecting "
         "its own language (0 = one request)",
@@ -92,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
         from ..llm.dotenv import load_dotenv
 
         load_dotenv()
+        if args.verify_model and args.verify_model == args.model:
+            print("--verify-model must differ from --model; ignoring", file=sys.stderr)
+            args.verify_model = None
         languages = (
             [code.strip().lower() for code in args.languages.split(",") if code.strip()]
             if args.languages else None
@@ -99,10 +106,13 @@ def main(argv: list[str] | None = None) -> int:
         transcriber = GroqTranscriber(
             language=args.language,
             allowed_languages=languages if not args.language else None,
+            verify_model=args.verify_model,
             chunk_s=args.chunk_s or None,
             max_attempts=4,
         )
     elif args.asr:
+        if args.verify_model:
+            print("--verify-model only applies to --engine groq; ignoring", file=sys.stderr)
         transcriber = FasterWhisperTranscriber(
             args.model, language=args.language, device=args.device
         )

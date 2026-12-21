@@ -21,6 +21,7 @@ class Span(BaseModel):
 class Word(Span):
     w: str
     spk: int | None = None
+    agree: bool | None = None  # optional second-model agreement; old indexes load without it
 
 
 class Filler(Span):
