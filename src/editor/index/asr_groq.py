@@ -108,6 +108,39 @@ _LANGUAGE_NAMES = {
 }
 _INDIC_LANGS = {"te", "kn", "ml", "ta", "hi", "mr", "bn", "gu", "pa", "or"}
 _LATIN_LANGS = {"en", "latin"}
+_SCRIPT_FOR_LANG = {"te": "Telugu", "hi": "Devanagari", "en": "Latin"}
+_LANG_FOR_SCRIPT = {
+    "Telugu": "te", "Devanagari": "hi", "Latin": "en", "Kannada": "kn",
+    "Tamil": "ta", "Malayalam": "ml", "Bengali": "bn",
+}
+
+
+def dominant_script(text: str) -> str:
+    """Dominant Unicode script in `text`, counted by letter."""
+    counts = {
+        "Telugu": 0, "Devanagari": 0, "Latin": 0, "Kannada": 0,
+        "Tamil": 0, "Malayalam": 0, "Bengali": 0, "other": 0,
+    }
+    for ch in text:
+        cp = ord(ch)
+        if 0x0C00 <= cp <= 0x0C7F:
+            counts["Telugu"] += 1
+        elif 0x0900 <= cp <= 0x097F:
+            counts["Devanagari"] += 1
+        elif 0x0C80 <= cp <= 0x0CFF:
+            counts["Kannada"] += 1
+        elif 0x0B80 <= cp <= 0x0BFF:
+            counts["Tamil"] += 1
+        elif 0x0D00 <= cp <= 0x0D7F:
+            counts["Malayalam"] += 1
+        elif 0x0980 <= cp <= 0x09FF:
+            counts["Bengali"] += 1
+        elif 0x41 <= cp <= 0x5A or 0x61 <= cp <= 0x7A or 0xC0 <= cp <= 0x24F:
+            counts["Latin"] += 1
+        else:
+            counts["other"] += 1
+    best = max(counts.values())
+    return max(counts, key=counts.get) if best else "other"
 
 
 def _normalise_language(value: str | None) -> str | None:
@@ -272,13 +305,16 @@ class GroqTranscriber:
             raise LLMError("Groq transcription needs GROQ_API_KEY (put it in .env)")
         self._agree_chunks = self._agree_words = self._agree_matches = self._agree_excluded = 0
         words: list[Word] = []
+        rows: list[tuple[float, float, str | None, str | None, str, int, bool]] = []
         with tempfile.TemporaryDirectory() as tmp:
             for n, (start, end) in enumerate(self._chunks(path)):
                 audio = str(Path(tmp) / f"chunk{n}.flac")
                 self._extract_audio(path, audio, start, end)
                 data = Path(audio).read_bytes()
                 offset = start or 0.0
-                payload, chunk_words, used_lang = self._transcribe_chunk(data, n + 1, start, end)
+                payload, chunk_words, used_lang, detected, corrected = self._transcribe_chunk(
+                    data, n + 1, start, end
+                )
                 if self.verify_model:
                     chunk_words = self._verify_chunk(payload, chunk_words, data, n + 1)
                 for w in chunk_words:
@@ -288,6 +324,26 @@ class GroqTranscriber:
                             agree=w.agree, lang=used_lang,
                         )
                     )
+                rows.append((
+                    start or 0.0, end or 0.0, detected, used_lang,
+                    dominant_script(" ".join(w.w for w in chunk_words)),
+                    len(chunk_words), corrected,
+                ))
+        if rows:
+            lines = [
+                f"{'chunk':>14}  {'detected':<10}  {'used':<6}  "
+                f"{'script':<11}  {'words':>5}  corrected"
+            ]
+            for s, e, detected, used, script, count, corrected in rows:
+                lines.append(
+                    f"{s:.1f}-{e:.1f}s".rjust(14)
+                    + f"  {(_language_label(detected) if detected else 'unknown'):<10}"
+                    + f"  {(used or 'unknown'):<6}"
+                    + f"  {script:<11}"
+                    + f"  {count:>5}"
+                    + ("  *" if corrected else "")
+                )
+            print("\n".join(lines), file=sys.stderr)
         if self.verify_model:
             if self._agree_words:
                 pct = 100.0 * self._agree_matches / self._agree_words
@@ -301,47 +357,74 @@ class GroqTranscriber:
             )
         return words
 
-    def _transcribe_chunk(
-        self, data: bytes, chunk_no: int, start: float | None, end: float | None
-    ) -> tuple[dict, list[Word], str | None]:
-        payload, words = self._request_payload(data)
-        if self.language:
-            return payload, words, _normalise_language(self.language)
-        if not self.allowed_languages:
-            return payload, words, _detected_language(payload)
-        detected = _detected_language(payload)
-        if detected in self.allowed_languages:
-            return payload, words, detected
-
-        candidates = _same_script_candidates(detected, self.allowed_languages)
-        if not candidates:
-            start_s = start or 0.0
-            end_s = end if end is not None else start_s
-            print(
-                f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
-                f"{_language_label(detected)}, no allowed language of that script; "
-                "keeping original",
-                file=sys.stderr,
-            )
-            return payload, words, detected
-
+    def _pick_best(self, data: bytes, candidates: list[str]):
         best = None
         for language in candidates:
             candidate, candidate_words = self._request_payload(data, language)
             score = _score(candidate)
             if best is None or score > best[0]:
                 best = (score, candidate, candidate_words, language)
-        if best is None:
-            return payload, words, detected
+        return best
 
+    def _transcribe_chunk(
+        self, data: bytes, chunk_no: int, start: float | None, end: float | None
+    ) -> tuple[dict, list[Word], str | None, str | None, bool]:
+        payload, words = self._request_payload(data)
+        detected = _detected_language(payload)
         start_s = start or 0.0
         end_s = end if end is not None else start_s
-        print(
-            f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
-            f"{_language_label(detected)}, using {_language_label(best[3])}",
-            file=sys.stderr,
-        )
-        return best[1], best[2], best[3]
+        corrected = False
+        if self.language:
+            used_lang = _normalise_language(self.language)
+        elif not self.allowed_languages or detected in self.allowed_languages:
+            used_lang = detected
+        else:
+            candidates = _same_script_candidates(detected, self.allowed_languages)
+            if not candidates:
+                print(
+                    f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
+                    f"{_language_label(detected)}, no allowed language of that script; "
+                    "keeping original",
+                    file=sys.stderr,
+                )
+                used_lang = detected
+            else:
+                best = self._pick_best(data, candidates)
+                if best is None:
+                    used_lang = detected
+                else:
+                    payload, words, used_lang = best[1], best[2], best[3]
+                    corrected = True
+                    print(
+                        f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): detected "
+                        f"{_language_label(detected)}, using {_language_label(used_lang)}",
+                        file=sys.stderr,
+                    )
+
+        # A chunk labelled L whose text is mostly another script is a detection
+        # error: try allowed languages of that script once, picking by logprob.
+        expected = _SCRIPT_FOR_LANG.get(used_lang)
+        script = dominant_script(" ".join(w.w for w in words))
+        if expected and script != expected and script in _LANG_FOR_SCRIPT:
+            script_candidates = [
+                code for code in self.allowed_languages
+                if _SCRIPT_FOR_LANG.get(code) == script
+            ]
+            # Keep the script-family restriction: an Indic detection is never
+            # overridden by English on logprob alone.
+            if detected in _INDIC_LANGS:
+                script_candidates = [c for c in script_candidates if c not in _LATIN_LANGS]
+            best = self._pick_best(data, script_candidates) if script_candidates else None
+            if best is not None:
+                payload, words, new_lang = best[1], best[2], best[3]
+                corrected = corrected or new_lang != used_lang
+                used_lang = new_lang
+                print(
+                    f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): output script "
+                    f"{script}, using {_language_label(used_lang)}",
+                    file=sys.stderr,
+                )
+        return payload, words, used_lang, detected, corrected
 
     def _verify_chunk(
         self, payload: dict, words: list[Word], data: bytes, chunk_no: int

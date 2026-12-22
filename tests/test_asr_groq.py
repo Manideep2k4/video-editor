@@ -363,6 +363,54 @@ def test_no_indic_allowed_keeps_original_with_warning(capsys):
     assert "no allowed language of that script" in capsys.readouterr().err
 
 
+def test_script_mismatch_reruns_chunk_with_the_matching_language(capsys):
+    replies = iter([
+        _reply(["నమస్కారం", "ను"], language="hindi", probs=[-0.1, -0.1]),
+        _reply(["నమస్కారం", "ను"], language="telugu", probs=[-0.1, -0.1]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert seen == [None, "te"]
+    assert all(w.lang == "te" for w in out)
+    err = capsys.readouterr().err
+    assert "output script Telugu" in err
+    assert "corrected" in err and "  *" in err
+
+
+def test_indic_detection_is_not_overridden_by_english(capsys):
+    replies = iter([
+        _reply(["hello", "world"], language="kannada", probs=[-0.1, -0.1]),
+        _reply(["నమస్కారం"], language="telugu", probs=[-0.1]),
+        _reply(["హలో"], language="hindi", probs=[-0.9]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert "en" not in seen
+
+
+def test_chunk_summary_table(capsys):
+    replies = iter([
+        _reply(["నమస్కారం"], language="telugu"),
+        _reply(["hello"], language="english"),
+    ])
+    t = _t(lambda *a: next(replies), allowed_languages=["te", "en"])
+    t._chunks = lambda path: [(0.0, 10.0), (10.0, 20.0)]
+    t.transcribe("v.mp4")
+    err = capsys.readouterr().err
+    assert "detected" in err and "script" in err and "corrected" in err
+    assert "0.0-10.0s" in err and "10.0-20.0s" in err
+
+
 def test_agreement_excludes_chunks_with_different_detected_languages(capsys):
     replies = iter([
         _reply(["a", "b"], language="telugu", probs=[-0.2, -0.2]),
