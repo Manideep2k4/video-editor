@@ -263,12 +263,15 @@ class GroqTranscriber:
                 self._extract_audio(path, audio, start, end)
                 data = Path(audio).read_bytes()
                 offset = start or 0.0
-                payload, chunk_words = self._transcribe_chunk(data, n + 1, start, end)
+                payload, chunk_words, used_lang = self._transcribe_chunk(data, n + 1, start, end)
                 if self.verify_model:
                     chunk_words = self._verify_chunk(payload, chunk_words, data, n + 1)
                 for w in chunk_words:
                     words.append(
-                        Word(w=w.w, s=w.s + offset, e=w.e + offset, agree=w.agree)
+                        Word(
+                            w=w.w, s=w.s + offset, e=w.e + offset,
+                            agree=w.agree, lang=used_lang,
+                        )
                     )
         if self.verify_model:
             if self._agree_words:
@@ -285,13 +288,15 @@ class GroqTranscriber:
 
     def _transcribe_chunk(
         self, data: bytes, chunk_no: int, start: float | None, end: float | None
-    ) -> tuple[dict, list[Word]]:
+    ) -> tuple[dict, list[Word], str | None]:
         payload, words = self._request_payload(data)
-        if self.language or not self.allowed_languages:
-            return payload, words
+        if self.language:
+            return payload, words, _normalise_language(self.language)
+        if not self.allowed_languages:
+            return payload, words, _detected_language(payload)
         detected = _detected_language(payload)
         if detected in self.allowed_languages:
-            return payload, words
+            return payload, words, detected
 
         candidates = _same_script_candidates(detected, self.allowed_languages)
         if not candidates:
@@ -303,7 +308,7 @@ class GroqTranscriber:
                 "keeping original",
                 file=sys.stderr,
             )
-            return payload, words
+            return payload, words, detected
 
         best = None
         for language in candidates:
@@ -312,7 +317,7 @@ class GroqTranscriber:
             if best is None or score > best[0]:
                 best = (score, candidate, candidate_words, language)
         if best is None:
-            return payload, words
+            return payload, words, detected
 
         start_s = start or 0.0
         end_s = end if end is not None else start_s
@@ -321,7 +326,7 @@ class GroqTranscriber:
             f"{_language_label(detected)}, using {_language_label(best[3])}",
             file=sys.stderr,
         )
-        return best[1], best[2]
+        return best[1], best[2], best[3]
 
     def _verify_chunk(
         self, payload: dict, words: list[Word], data: bytes, chunk_no: int

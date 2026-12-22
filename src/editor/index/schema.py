@@ -1,5 +1,5 @@
 ## WHY: Keep the MediaIndex JSON shape stable for old files
-## WHAT: Defines Word (with spk), Shot (with lazy caption), FaceTrack, highlights and MediaIndex
+## WHAT: Defines Word (with spk, agree, lang), Shot, FaceTrack, highlights and MediaIndex
 ## RAISES: pydantic validation errors on malformed index data
 ## CHANGE HERE: Add only defaulted fields so old JSON keeps loading
 """The media index: what the agent knows about a source, as text and timestamps.
@@ -22,6 +22,7 @@ class Word(Span):
     w: str
     spk: int | None = None
     agree: bool | None = None  # optional second-model agreement; old indexes load without it
+    lang: str | None = None  # ISO code of the language used for this word's chunk
 
 
 class Filler(Span):

@@ -197,7 +197,19 @@ def test_single_language_ignores_allowed_list():
 def test_old_word_json_without_agreement_still_loads():
     from editor.index.schema import Word
 
-    assert Word.model_validate({"w": "a", "s": 0.0, "e": 0.2}).agree is None
+    word = Word.model_validate({"w": "a", "s": 0.0, "e": 0.2})
+    assert word.agree is None
+    assert word.lang is None
+
+
+def test_words_carry_the_language_used_for_their_chunk():
+    replies = iter([
+        _reply(["kn"], language="kannada", probs=[-1.5]),
+        _reply(["te1"], language="telugu", probs=[-0.3]),
+        _reply(["hi1", "hi2"], language="hindi", probs=[-0.2, -0.2]),
+    ])
+    out = _t(lambda *a: next(replies), allowed_languages=["te", "hi"]).transcribe("v.mp4")
+    assert [w.lang for w in out] == ["hi", "hi"]
 
 
 def _model_value(body):

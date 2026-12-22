@@ -25,7 +25,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/__main__.py` | CLI for `python -m editor.index`: ASR, optional supplied transcript, VAD, faces, highlights and second-model agreement. |
 | `index/align_text.py` | Pure NFC/punctuation-insensitive word alignment (difflib) onto ASR timings; `.txt`/`.srt` parsing. |
 | `index/asr.py` | Local faster-whisper word-level transcriber (optional extra). |
-| `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, retries, script-aware languages, same-language model agreement, timestamp repair. |
+| `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, retries, script-aware languages, same-language model agreement, per-word language, timestamp repair. |
 | `index/face_detect/__init__.py` | Exports detector contract, detectors, frame reader and tracker. |
 | `index/face_detect/base.py` | `VideoFrame`, `Detection` and the `FaceDetector` protocol. |
 | `index/face_detect/detectors.py` | Haar default detector and optional MediaPipe Tasks/legacy detectors. |
@@ -34,7 +34,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/faces.py` | `analyze_faces` (samples, detects, tracks) and old `detect_faces` wrapper. |
 | `index/highlights.py` | Splits the transcript, LLM-scores segments, picks a reel window; also a CLI. |
 | `index/pipeline.py` | `build_index`: probe, optional ASR, silences, fillers, transcript gap. |
-| `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`), silences, fillers, shots, faces, tracks, highlights. |
+| `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`, `lang`), silences, fillers, shots, faces, tracks, highlights. |
 | `index/silence.py` | Parses ffmpeg `silencedetect` output into `Span`s. |
 | `index/vad.py` | Silero VAD speech spans → silence spans. |
 | `llm/__init__.py` | Exports chat client, errors and provider/env config. |
@@ -160,4 +160,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 203 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 204 passed, 1 warning; evals still PASS with no regressions.
