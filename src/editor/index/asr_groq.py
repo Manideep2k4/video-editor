@@ -434,7 +434,7 @@ class GroqTranscriber:
         # the Indic candidates by mean avg_logprob. English never competes here.
         probs: list[float | None] = [_mean_logprob(payload)]
         if self.compare_indic and used_lang in _INDIC_LANGS:
-            best_score = _score(payload)
+            best_prob = probs[0]
             others = [
                 code for code in self.allowed_languages
                 if code in _INDIC_LANGS and code != used_lang
@@ -450,10 +450,10 @@ class GroqTranscriber:
                         file=sys.stderr,
                     )
                     continue
-                probs.append(_mean_logprob(candidate))
-                score = _score(candidate)
-                if score > best_score:
-                    best_score = score
+                prob = _mean_logprob(candidate)
+                probs.append(prob)
+                if best_prob is not None and prob is not None and prob > best_prob:
+                    best_prob = prob
                     payload, words, used_lang = candidate, candidate_words, language
                     corrected = True
             print(
@@ -538,6 +538,7 @@ class GroqTranscriber:
             ("model", model or self.model),
             ("response_format", "verbose_json"),
             ("timestamp_granularities[]", "word"),
+            ("timestamp_granularities[]", "segment"),  # segment avg_logprob for Indic comparison
             ("temperature", "0"),
         ]
         forced = language if language is not None else self.language

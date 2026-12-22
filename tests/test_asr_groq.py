@@ -497,6 +497,19 @@ def test_no_compare_indic_keeps_the_old_behaviour(capsys):
     assert "indic logprobs" not in capsys.readouterr().err
 
 
+def test_compare_indic_needs_avg_logprob_to_switch(capsys):
+    replies = iter([
+        _reply(["నమస్కారం"], language="telugu"),
+        _reply(["नमस्कार", "दोस्त"], language="hindi"),
+    ])
+
+    out = _t(lambda *a: next(replies), allowed_languages=["te", "hi"]).transcribe("v.mp4")
+    assert [w.w for w in out] == ["నమస్కారం"]
+    err = capsys.readouterr().err
+    assert "n/a/n/a" in err
+    assert "  *" not in err
+
+
 def test_compare_indic_skips_on_repeated_429(capsys):
     waits = []
     def transport(url, headers, body, timeout):
