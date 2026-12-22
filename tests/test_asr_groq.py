@@ -83,6 +83,17 @@ def test_plan_chunks_cuts_in_pauses_and_covers_everything():
     assert plan_chunks(20.0, [], 25.0) == [(0.0, 20.0)]
 
 
+def test_plan_chunks_merges_short_chunks_into_a_neighbour():
+    from editor.index.asr_groq import plan_chunks
+    from editor.index.schema import Span
+
+    pauses = [Span(s=9.5, e=10.0), Span(s=11.5, e=12.0), Span(s=59.0, e=60.0)]
+    spans = plan_chunks(60.0, pauses, 10.0)
+    assert spans[0][0] == 0.0 and spans[-1][1] == 60.0
+    assert all(a[1] == b[0] for a, b in zip(spans, spans[1:]))
+    assert all(e - s >= 3.0 for s, e in spans)
+
+
 def test_chunk_offsets_are_added_to_word_times():
     calls = iter([
         json.dumps({"words": [{"word": "a", "start": 1.0, "end": 1.2}]}),

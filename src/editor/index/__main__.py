@@ -43,9 +43,9 @@ def main(argv: list[str] | None = None) -> int:
         help="groq engine: second free model for word agreement, e.g. whisper-large-v3-turbo",
     )
     parser.add_argument(
-        "--chunk-s", type=float, default=25.0,
+        "--chunk-s", type=float, default=None,
         help="groq engine: transcribe in pieces of about this many seconds, each detecting "
-        "its own language (0 = one request)",
+        "its own language (0 = one request; default 10 s with multiple --languages, else 25 s)",
     )
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu if no NVIDIA GPU)")
     parser.add_argument("--vad", action="store_true", help="silences from speech detection")
@@ -103,11 +103,17 @@ def main(argv: list[str] | None = None) -> int:
             [code.strip().lower() for code in args.languages.split(",") if code.strip()]
             if args.languages else None
         )
+        if args.chunk_s == 0:
+            chunk_s = None  # explicitly one request
+        elif args.chunk_s is not None:
+            chunk_s = args.chunk_s
+        else:
+            chunk_s = 10.0 if languages and len(languages) >= 2 else 25.0
         transcriber = GroqTranscriber(
             language=args.language,
             allowed_languages=languages if not args.language else None,
             verify_model=args.verify_model,
-            chunk_s=args.chunk_s or None,
+            chunk_s=chunk_s,
             max_attempts=4,
         )
     elif args.asr:

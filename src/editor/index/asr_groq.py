@@ -170,12 +170,14 @@ def _score(payload: dict) -> tuple[bool, float]:
 
 
 def plan_chunks(
-    duration_s: float, silences: list, chunk_s: float, *, before: float = 6.0, after: float = 4.0
+    duration_s: float, silences: list, chunk_s: float, *,
+    before: float = 6.0, after: float = 4.0, min_chunk_s: float = 3.0,
 ) -> list[tuple[float, float]]:
     """Split [0, duration] into pieces of about `chunk_s`, cutting in the middle of a pause.
 
     `silences` are Span-like objects with .s/.e. When no pause is near the target the
-    cut falls on the target itself.
+    cut falls on the target itself. No chunk shorter than `min_chunk_s` is left alone:
+    short pieces are merged into a neighbour.
     """
     if duration_s <= chunk_s * 1.2:
         return [(0.0, duration_s)]
@@ -192,7 +194,20 @@ def plan_chunks(
         spans.append((start, cut))
         start = cut
     spans.append((start, duration_s))
-    return spans
+
+    merged: list[tuple[float, float]] = []
+    for span in spans:
+        if merged and span[1] - span[0] < min_chunk_s:
+            merged[-1] = (merged[-1][0], span[1])
+        else:
+            merged.append(span)
+    if len(merged) > 1 and merged[0][1] - merged[0][0] < min_chunk_s:
+        merged[1] = (merged[0][0], merged[1][1])
+        merged.pop(0)
+    if len(merged) > 1 and merged[-1][1] - merged[-1][0] < min_chunk_s:
+        merged[-2] = (merged[-2][0], merged[-1][1])
+        merged.pop()
+    return merged
 
 
 class GroqTranscriber:
