@@ -60,6 +60,67 @@ def test_add_captions_groups_by_gap_and_word_count(edl, index):
     # "build" is split off by max_words, "this works" by the 5 second pause
 
 
+def _captions(edl, words, params=None):
+    idx = MediaIndex(source_id="v1", duration_s=20.0, words=words)
+    patch = run_tool("add_captions", params or {}, ToolContext(edl=edl, indexes={"v1": idx}))
+    return patch.ops[0].captions
+
+
+def test_add_captions_merges_a_tiny_caption_into_the_previous_one(edl):
+    caps = _captions(edl, [
+        Word(w="మొదటి", s=1.0, e=1.4, lang="te"),
+        Word(w="పదం", s=1.5, e=1.9, lang="te"),
+        Word(w="ను", s=2.3, e=2.55, lang="te"),
+    ], {"max_gap_s": 0.3})
+    assert [(c.text, c.start, c.end) for c in caps] == [
+        ("మొదటి పదం ను", pytest.approx(1.0), pytest.approx(2.55))
+    ]
+
+
+def test_add_captions_does_not_merge_different_languages(edl):
+    caps = _captions(edl, [
+        Word(w="नमस्ते", s=1.0, e=1.6, lang="hi"),
+        Word(w="hi", s=1.8, e=2.0, lang="en"),
+    ])
+    assert [c.text for c in caps] == ["नमस्ते", "hi"]
+    assert caps[1].end == pytest.approx(2.4)
+    assert caps[0].end <= caps[1].start
+
+
+def test_add_captions_short_captions_never_overlap(edl):
+    caps = _captions(edl, [
+        Word(w="ఒక", s=1.0, e=1.3, lang="te"),
+        Word(w="రెండు", s=1.7, e=1.9, lang="hi"),
+        Word(w="మూడు", s=2.6, e=2.9, lang="en"),
+        Word(w="నాలుగు", s=4.0, e=4.2, lang="te"),
+    ], {"max_gap_s": 0.3})
+    assert caps[0].end == pytest.approx(1.7)
+    assert caps[1].end == pytest.approx(2.3)
+    assert caps[2].end == pytest.approx(3.3)
+    assert all(a.end <= b.start for a, b in zip(caps, caps[1:]))
+
+
+def test_add_captions_merged_and_extended_captions_respect_max_rules(edl):
+    words = [Word(w="a", s=1.0, e=1.3, lang="te")] + [
+        Word(w=c, s=1.4 + i * 0.3, e=1.65 + i * 0.3, lang="te")
+        for i, c in enumerate("bcd")
+    ] + [Word(w="e", s=2.7, e=2.9, lang="te")]
+    caps = _captions(edl, words, {"max_words": 4})
+    assert [c.text for c in caps] == ["a b c d", "e"]
+    assert caps[1].end == pytest.approx(3.3)
+    assert all(c.end - c.start <= 4.0 for c in caps)
+    assert caps[0].end <= caps[1].start
+
+    caps = _captions(edl, [
+        Word(w="ఒక", s=1.0, e=1.4, lang="te"),
+        Word(w="రెండు", s=1.5, e=1.9, lang="te"),
+        Word(w="మూడు", s=2.3, e=2.55, lang="te"),
+    ], {"max_gap_s": 0.3, "max_on_screen_s": 1.2})
+    assert [c.text for c in caps] == ["ఒక రెండు", "మూడు"]
+    assert all(c.end - c.start <= 1.2 for c in caps)
+    assert caps[0].end <= caps[1].start
+
+
 def test_add_captions_splits_at_language_changes(edl):
     idx = MediaIndex(
         source_id="v1",
@@ -101,7 +162,8 @@ def test_add_captions_splits_a_caption_at_a_clip_boundary(edl):
     patch = run_tool("add_captions", {}, ToolContext(edl=cut, indexes={"v1": idx}))
     captions = patch.ops[0].captions
     assert [c.text for c in captions] == ["before", "after"]
-    assert [c.end for c in captions] == [pytest.approx(1.5), pytest.approx(2.5)]
+    # "before" stays inside clip 0; the short "after" is held 0.4 s longer
+    assert [c.end for c in captions] == [pytest.approx(1.5), pytest.approx(2.9)]
 
 
 def test_add_captions_does_not_repeat_text_across_a_cut(edl):

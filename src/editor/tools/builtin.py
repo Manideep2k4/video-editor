@@ -88,7 +88,8 @@ class AddCaptionsParams(BaseModel):
     AddCaptionsParams,
 )
 def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
-    captions: list[Caption] = []
+    # (caption, language, word count, clip index, clip end)
+    raw: list[tuple[Caption, str | None, int, int, float]] = []
     durations = {s.id: s.duration_s for s in ctx.edl.sources}
     for idx in ctx.indexes.values():
         # ASR timestamps can run a few milliseconds past the media. The EDL
@@ -115,14 +116,18 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
             start = group[0].s
             if start < limit:
                 clip_end = clips[group_clip][1] if group_clip is not None else limit
-                captions.append(
+                raw.append((
                     Caption(
                         source_id=idx.source_id,
                         start=start,
                         end=min(group[-1].e, start + p.max_on_screen_s, clip_end, limit),
                         text=" ".join(w.w for w in group),
-                    )
-                )
+                    ),
+                    group_lang,
+                    len(group),
+                    group_clip if group_clip is not None else -1,
+                    clip_end,
+                ))
             group.clear()
 
         for w in idx.words:
@@ -142,6 +147,39 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
             group_clip = current
             group_lang = w.lang
         flush()
+
+    # Avoid flashing a one-word caption for a fraction of a second: merge it
+    # into the previous one when they belong together, or hold it slightly
+    # longer without covering the next caption.
+    kept: list[tuple[Caption, str | None, int, int, float]] = []
+    for j, (cap, lang, nwords, clip, clip_end) in enumerate(raw):
+        prev = kept[-1] if kept else None
+        if (
+            cap.end - cap.start < 0.8
+            and prev is not None
+            and prev[0].source_id == cap.source_id
+            and lang == prev[1]
+            and clip == prev[3]
+            and 0 <= cap.start - prev[0].end < 0.6
+            and prev[2] + nwords <= p.max_words
+            and max(prev[0].end, cap.end) - prev[0].start <= p.max_on_screen_s
+        ):
+            prev[0].text = f"{prev[0].text} {cap.text}"
+            prev[0].end = max(prev[0].end, cap.end)
+            kept[-1] = (prev[0], prev[1], prev[2] + nwords, prev[3], prev[4])
+            continue
+        if cap.end - cap.start < 0.8:
+            next_start = (
+                raw[j + 1][0].start
+                if j + 1 < len(raw) and raw[j + 1][0].source_id == cap.source_id
+                else clip_end
+            )
+            cap.end = min(
+                cap.end + 0.4, max(next_start, cap.end), clip_end,
+                cap.start + p.max_on_screen_s,
+            )
+        kept.append((cap, lang, nwords, clip, clip_end))
+    captions = [item[0] for item in kept]
     return Patch(
         ops=[AddCaptions(captions=captions, replace=True)] if captions else [],
         note=f"added {len(captions)} captions",
