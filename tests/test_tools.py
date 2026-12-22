@@ -60,6 +60,37 @@ def test_add_captions_groups_by_gap_and_word_count(edl, index):
     # "build" is split off by max_words, "this works" by the 5 second pause
 
 
+def test_add_captions_splits_at_language_changes(edl):
+    idx = MediaIndex(
+        source_id="v1",
+        duration_s=20.0,
+        words=[
+            Word(w="नमस्ते", s=1.0, e=1.3, lang="hi"),
+            Word(w="दोस्त", s=1.4, e=1.7, lang="hi"),
+            Word(w="hello", s=1.8, e=2.1, lang="en"),
+            Word(w="friend", s=2.2, e=2.5, lang="en"),
+            Word(w="నమస్కారం", s=2.6, e=2.9, lang="te"),
+        ],
+    )
+    patch = run_tool("add_captions", {}, ToolContext(edl=edl, indexes={"v1": idx}))
+    captions = patch.ops[0].captions
+    assert [c.text for c in captions] == ["नमस्ते दोस्त", "hello friend", "నమస్కారం"]
+    langs = [
+        {w.lang for w in idx.words if c.start <= w.s < c.end}
+        for c in captions
+    ]
+    assert langs == [{"hi"}, {"en"}, {"te"}]
+
+
+def test_add_captions_without_lang_matches_old_behaviour(edl, index):
+    assert all(w.lang is None for w in index.words)
+    patch = run_tool("add_captions", {}, ctx(edl, index))
+    assert [(c.start, c.end, c.text) for c in patch.ops[0].captions] == [
+        (1.0, 2.7, "So um today we build"),
+        (8.0, 8.8, "this works"),
+    ]
+
+
 def test_add_captions_splits_a_caption_at_a_clip_boundary(edl):
     idx = MediaIndex(
         source_id="v1",

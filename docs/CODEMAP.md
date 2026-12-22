@@ -50,7 +50,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `render/captions.py` | Maps source-time captions onto the edited timeline, without repeating a caption across cuts, and writes SRT. |
 | `render/ffmpeg.py` | Turns an EDL into a single ffmpeg command. |
 | `tools/__init__.py` | Imports `builtin` to register tools; exports the registry API. |
-| `tools/builtin.py` | Built-in tools: word-safe silence cuts, remove fillers, clip-boundary captions, aspect, reel, summarize. |
+| `tools/builtin.py` | Built-in tools: word-safe silence cuts, remove fillers, clip/language-boundary captions, aspect, reel, summarize. |
 | `tools/registry.py` | Tool registry, typed params, `run_tool` and `tool_schemas`. |
 | `worker/__init__.py` | Empty marker for the stub worker package. |
 | `worker/tasks.py` | Celery task stubs; not wired to the API and not tested (ask before removing). |
@@ -160,4 +160,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 212 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 214 passed, 1 warning; evals still PASS with no regressions.

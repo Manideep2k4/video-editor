@@ -107,6 +107,7 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
 
         group: list = []
         group_clip: int | None = None
+        group_lang: str | None = None
 
         def flush() -> None:
             if not group:
@@ -132,12 +133,14 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
                 continue
             if group and (
                 current != group_clip
+                or (w.lang is not None and group_lang is not None and w.lang != group_lang)
                 or len(group) >= p.max_words
                 or w.s - group[-1].e > p.max_gap_s
             ):
                 flush()
             group.append(w)
             group_clip = current
+            group_lang = w.lang
         flush()
     return Patch(
         ops=[AddCaptions(captions=captions, replace=True)] if captions else [],
