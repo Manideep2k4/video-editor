@@ -33,7 +33,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/face_detect/tracking.py` | Groups nearby detections into `FaceTrack`s with nearest-neighbour matching. |
 | `index/faces.py` | `analyze_faces` (samples, detects, tracks) and old `detect_faces` wrapper. |
 | `index/highlights.py` | Splits the transcript, LLM-scores segments, picks a reel window; also a CLI. |
-| `index/pipeline.py` | `build_index`: probe, optional ASR, silences, fillers, transcript gap. |
+| `index/pipeline.py` | `build_index`: probe, optional ASR, silences, word timing cleanup, fillers, transcript gap. |
 | `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`, `lang`), silences, fillers, shots, faces, tracks, highlights. |
 | `index/silence.py` | Parses ffmpeg `silencedetect` output into `Span`s. |
 | `index/vad.py` | Silero VAD speech spans → silence spans. |
@@ -80,7 +80,8 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `tests/test_evals_metrics.py` | Unit tests for every pure metric and threshold rule. |
 | `tests/test_face_detect.py` | Tracking, fake detector, old-index fallback and MediaPipe parsing. |
 | `tests/test_highlights.py` | Segmentation, scoring, windows and reel/summarize tools. |
-| `tests/test_index.py` | Silence parsing, filler detection. |
+| `tests/test_index.py` | Silence parsing, filler detection, Groq CLI chunk defaults. |
+| `tests/test_pipeline.py` | Word timing cleanup: silence clamping, overlap trimming, build-only use. |
 | `tests/test_llm_client.py` | Request shape, retries, redaction, errors and provider config. |
 | `tests/test_llm_http.py` | Real HTTP round trip against a local throwaway provider. |
 | `tests/test_llm_planner.py` | JSON extraction, retries, fallback and end-to-end LLM plan. |
@@ -160,4 +161,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 214 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 219 passed, 1 warning; evals still PASS with no regressions.

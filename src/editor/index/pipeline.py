@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from typing import Protocol
 
-from .schema import Filler, MediaIndex, Word
+from .schema import Filler, MediaIndex, Span, Word
 from .silence import detect_silences
 
 FILLER_WORDS = {"um", "uh", "umm", "uhh", "erm", "er", "ah", "hmm"}
@@ -92,6 +93,37 @@ def detect_fillers(words: list[Word]) -> list[Filler]:
     return fillers
 
 
+def tidy_word_times(
+    words: list[Word], silences: list[Span]
+) -> tuple[list[Word], int, int]:
+    """Clamp word ends at silence starts and remove overlaps between words.
+
+    Returns (words, clamped, trimmed). Only called while building an index, so
+    old index JSON files are never rewritten on load.
+    """
+    clamped = 0
+    for w in words:
+        starts = [sp.s for sp in silences if w.s < sp.s < w.e]
+        if starts:
+            end = min(starts)
+            if end - w.s >= 0.1 and end < w.e:
+                w.e = end
+                clamped += 1
+
+    out: list[Word] = []
+    trimmed = 0
+    for w in words:
+        while out and w.s < out[-1].e:
+            prev = out[-1]
+            trimmed += 1
+            if w.s - prev.s >= 0.04:
+                prev.e = w.s
+            else:
+                out.pop()
+        out.append(w)
+    return out, clamped, trimmed
+
+
 def build_index(
     source_id: str,
     path: str,
@@ -113,6 +145,13 @@ def build_index(
         )
     else:
         silences = detect_silences(path, duration)
+
+    words, clamped, trimmed = tidy_word_times(words, silences)
+    if clamped or trimmed:
+        print(
+            f"word timings: clamped {clamped} at silences, trimmed {trimmed} overlaps",
+            file=sys.stderr,
+        )
 
     return MediaIndex(
         source_id=source_id,
