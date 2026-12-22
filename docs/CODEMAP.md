@@ -25,7 +25,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/__main__.py` | CLI for `python -m editor.index`: ASR, optional supplied transcript, VAD, faces, highlights and second-model agreement. |
 | `index/align_text.py` | Pure NFC/punctuation-insensitive word alignment (difflib) onto ASR timings; `.txt`/`.srt` parsing. |
 | `index/asr.py` | Local faster-whisper word-level transcriber (optional extra). |
-| `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, script check, retries, script-aware languages, same-language model agreement, per-word language, timestamp repair. |
+| `index/asr_groq.py` | Groq free-tier hosted Whisper: chunking, script check, retries, script-aware languages, Indic logprob comparison, same-language model agreement, per-word language, timestamp repair. |
 | `index/face_detect/__init__.py` | Exports detector contract, detectors, frame reader and tracker. |
 | `index/face_detect/base.py` | `VideoFrame`, `Detection` and the `FaceDetector` protocol. |
 | `index/face_detect/detectors.py` | Haar default detector and optional MediaPipe Tasks/legacy detectors. |
@@ -73,7 +73,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `tests/test_api.py` | In-memory API chat/undo and 404 handling. |
 | `tests/test_align_text.py` | Transcript parsing, NFC alignment, interpolation, low-match warning and CLI flag. |
 | `tests/test_asr.py` | Local transcriber, index build and index CLI. |
-| `tests/test_asr_groq.py` | Groq words, request shape, retries, chunking, script-aware languages, model agreement and key-safe errors. |
+| `tests/test_asr_groq.py` | Groq words, request shape, retries, chunking, script-aware and Indic comparison languages, model agreement and key-safe errors. |
 | `tests/test_caption_cleanup.py` | Fake-client caption cleanup: good reply, rejected replies and client errors. |
 | `tests/test_captions_gap.py` | Caption length, transcript gap and Whisper loop cleanup. |
 | `tests/test_edl.py` | New EDL and validator rules. |
@@ -161,4 +161,4 @@ python -m evals.run
   - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
-Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 219 passed, 1 warning; evals still PASS with no regressions.
+Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 224 passed, 1 warning; evals still PASS with no regressions.

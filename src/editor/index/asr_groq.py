@@ -257,6 +257,7 @@ class GroqTranscriber:
         chunk_s: float | None = 25.0,
         max_attempts: int = 1,
         sleep: Callable[[float], None] = time.sleep,
+        compare_indic: bool | None = None,
     ) -> None:
         self.chunk_s = chunk_s
         self.api_key = api_key or os.environ.get("GROQ_API_KEY") or os.environ.get(
@@ -265,6 +266,10 @@ class GroqTranscriber:
         self.model = model
         self.language = language
         self.allowed_languages = [] if language else _normalise_languages(allowed_languages)
+        indic_allowed = [c for c in self.allowed_languages if c in _INDIC_LANGS]
+        self.compare_indic = (
+            len(indic_allowed) >= 2 if compare_indic is None else compare_indic
+        )
         self.verify_model = verify_model
         self._agree_chunks = 0
         self._agree_words = 0
@@ -305,15 +310,15 @@ class GroqTranscriber:
             raise LLMError("Groq transcription needs GROQ_API_KEY (put it in .env)")
         self._agree_chunks = self._agree_words = self._agree_matches = self._agree_excluded = 0
         words: list[Word] = []
-        rows: list[tuple[float, float, str | None, str | None, str, int, bool]] = []
+        rows: list[tuple[float, float, str | None, str | None, str, int, str, bool]] = []
         with tempfile.TemporaryDirectory() as tmp:
             for n, (start, end) in enumerate(self._chunks(path)):
                 audio = str(Path(tmp) / f"chunk{n}.flac")
                 self._extract_audio(path, audio, start, end)
                 data = Path(audio).read_bytes()
                 offset = start or 0.0
-                payload, chunk_words, used_lang, detected, corrected = self._transcribe_chunk(
-                    data, n + 1, start, end
+                payload, chunk_words, used_lang, detected, corrected, probs = (
+                    self._transcribe_chunk(data, n + 1, start, end)
                 )
                 if self.verify_model:
                     chunk_words = self._verify_chunk(payload, chunk_words, data, n + 1)
@@ -327,20 +332,21 @@ class GroqTranscriber:
                 rows.append((
                     start or 0.0, end or 0.0, detected, used_lang,
                     dominant_script(" ".join(w.w for w in chunk_words)),
-                    len(chunk_words), corrected,
+                    len(chunk_words), probs, corrected,
                 ))
         if rows:
             lines = [
                 f"{'chunk':>14}  {'detected':<10}  {'used':<6}  "
-                f"{'script':<11}  {'words':>5}  corrected"
+                f"{'script':<11}  {'words':>5}  {'logprobs':<15}  corrected"
             ]
-            for s, e, detected, used, script, count, corrected in rows:
+            for s, e, detected, used, script, count, probs, corrected in rows:
                 lines.append(
                     f"{s:.1f}-{e:.1f}s".rjust(14)
                     + f"  {(_language_label(detected) if detected else 'unknown'):<10}"
                     + f"  {(used or 'unknown'):<6}"
                     + f"  {script:<11}"
                     + f"  {count:>5}"
+                    + f"  {probs:<15}"
                     + ("  *" if corrected else "")
                 )
             print("\n".join(lines), file=sys.stderr)
@@ -368,7 +374,7 @@ class GroqTranscriber:
 
     def _transcribe_chunk(
         self, data: bytes, chunk_no: int, start: float | None, end: float | None
-    ) -> tuple[dict, list[Word], str | None, str | None, bool]:
+    ) -> tuple[dict, list[Word], str | None, str | None, bool, str]:
         payload, words = self._request_payload(data)
         detected = _detected_language(payload)
         start_s = start or 0.0
@@ -424,7 +430,39 @@ class GroqTranscriber:
                     f"{script}, using {_language_label(used_lang)}",
                     file=sys.stderr,
                 )
-        return payload, words, used_lang, detected, corrected
+        # Telugu and Hindi are often confused on short code-mixed audio: compare
+        # the Indic candidates by mean avg_logprob. English never competes here.
+        probs: list[float | None] = [_mean_logprob(payload)]
+        if self.compare_indic and used_lang in _INDIC_LANGS:
+            best_score = _score(payload)
+            others = [
+                code for code in self.allowed_languages
+                if code in _INDIC_LANGS and code != used_lang
+            ]
+            for language in others:
+                try:
+                    candidate, candidate_words = self._request_payload(data, language)
+                except LLMError as exc:
+                    reason = "repeated 429" if "rate limited" in str(exc) else str(exc)
+                    print(
+                        f"chunk {chunk_no}: compare-indic skipped for "
+                        f"{_language_label(language)} ({reason}), keeping {_language_label(used_lang)}",
+                        file=sys.stderr,
+                    )
+                    continue
+                probs.append(_mean_logprob(candidate))
+                score = _score(candidate)
+                if score > best_score:
+                    best_score = score
+                    payload, words, used_lang = candidate, candidate_words, language
+                    corrected = True
+            print(
+                f"chunk {chunk_no} ({start_s:.0f}-{end_s:.0f} s): indic logprobs "
+                + "/".join(f"{p:.2f}" if p is not None else "n/a" for p in probs),
+                file=sys.stderr,
+            )
+        prob_text = "/".join(f"{p:.2f}" if p is not None else "n/a" for p in probs)
+        return payload, words, used_lang, detected, corrected, prob_text
 
     def _verify_chunk(
         self, payload: dict, words: list[Word], data: bytes, chunk_no: int

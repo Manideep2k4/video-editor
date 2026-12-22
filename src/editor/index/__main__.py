@@ -47,6 +47,15 @@ def main(argv: list[str] | None = None) -> int:
         help="groq engine: transcribe in pieces of about this many seconds, each detecting "
         "its own language (0 = one request; default 10 s with multiple --languages, else 25 s)",
     )
+    parser.add_argument(
+        "--compare-indic", dest="compare_indic", action="store_true", default=None,
+        help="groq engine: compare allowed Indic languages by mean avg_logprob "
+        "(default on when 2 or more Indic languages are allowed)",
+    )
+    parser.add_argument(
+        "--no-compare-indic", dest="compare_indic", action="store_false",
+        help="groq engine: skip the extra Indic language comparison requests",
+    )
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu if no NVIDIA GPU)")
     parser.add_argument("--vad", action="store_true", help="silences from speech detection")
     parser.add_argument(
@@ -115,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             verify_model=args.verify_model,
             chunk_s=chunk_s,
             max_attempts=4,
+            compare_indic=args.compare_indic,
         )
     elif args.asr:
         if args.verify_model:

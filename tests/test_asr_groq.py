@@ -142,6 +142,7 @@ def test_kannada_chunk_is_retried_and_telugu_wins(detected, capsys):
         _reply(["kn"], language=detected, probs=[-1.5]),
         _reply(["te1", "te2"], language="telugu", probs=[-0.2, -0.2]),
         _reply(["hi"], language="hindi", probs=[-0.9]),
+        _reply(["hi"], language="hindi", probs=[-0.9]),
     ])
     seen = []
 
@@ -151,7 +152,7 @@ def test_kannada_chunk_is_retried_and_telugu_wins(detected, capsys):
 
     out = _t(transport, allowed_languages=["te", "hi"]).transcribe("v.mp4")
     assert [w.w for w in out] == ["te1", "te2"]
-    assert seen == [None, "te", "hi"]
+    assert seen == [None, "te", "hi", "hi"]
     assert "detected kannada, using telugu" in capsys.readouterr().err
 
 
@@ -162,7 +163,7 @@ def test_detected_language_in_list_makes_no_extra_request():
         seen.append(_language_value(body))
         return _reply(["ok"], language="Telugu")
 
-    out = _t(transport, allowed_languages=["te", "hi"]).transcribe("v.mp4")
+    out = _t(transport, allowed_languages=["te", "hi"], compare_indic=False).transcribe("v.mp4")
     assert [w.w for w in out] == ["ok"]
     assert seen == [None]
 
@@ -174,7 +175,7 @@ def test_missing_avg_logprob_falls_back_to_word_count():
         _reply(["a", "b", "c"], language="hindi"),
     ])
     out = _t(
-        lambda *a: next(replies), allowed_languages=["te", "hi"]
+        lambda *a: next(replies), allowed_languages=["te", "hi"], compare_indic=False
     ).transcribe("v.mp4")
     assert [w.w for w in out] == ["a", "b", "c"]
 
@@ -218,6 +219,7 @@ def test_words_carry_the_language_used_for_their_chunk():
         _reply(["kn"], language="kannada", probs=[-1.5]),
         _reply(["te1"], language="telugu", probs=[-0.3]),
         _reply(["hi1", "hi2"], language="hindi", probs=[-0.2, -0.2]),
+        _reply(["te1"], language="telugu", probs=[-0.9]),
     ])
     out = _t(lambda *a: next(replies), allowed_languages=["te", "hi"]).transcribe("v.mp4")
     assert [w.lang for w in out] == ["hi", "hi"]
@@ -309,6 +311,7 @@ def test_kannada_chunk_never_requests_english():
         _reply(["kn"], language="kannada", probs=[-1.5]),
         _reply(["te1"], language="telugu", probs=[-0.3]),
         _reply(["hi1", "hi2"], language="hindi", probs=[-0.2, -0.2]),
+        _reply(["te1"], language="telugu", probs=[-0.9]),
     ])
     seen = []
 
@@ -317,7 +320,7 @@ def test_kannada_chunk_never_requests_english():
         return next(replies)
 
     out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
-    assert seen == [None, "te", "hi"]
+    assert seen == [None, "te", "hi", "te"]
     assert [w.w for w in out] == ["hi1", "hi2"]
 
 
@@ -367,6 +370,7 @@ def test_script_mismatch_reruns_chunk_with_the_matching_language(capsys):
     replies = iter([
         _reply(["నమస్కారం", "ను"], language="hindi", probs=[-0.1, -0.1]),
         _reply(["నమస్కారం", "ను"], language="telugu", probs=[-0.1, -0.1]),
+        _reply(["హలో"], language="hindi", probs=[-0.9]),
     ])
     seen = []
 
@@ -375,7 +379,7 @@ def test_script_mismatch_reruns_chunk_with_the_matching_language(capsys):
         return next(replies)
 
     out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
-    assert seen == [None, "te"]
+    assert seen == [None, "te", "hi"]
     assert all(w.lang == "te" for w in out)
     err = capsys.readouterr().err
     assert "output script Telugu" in err
@@ -387,6 +391,7 @@ def test_indic_detection_is_not_overridden_by_english(capsys):
         _reply(["hello", "world"], language="kannada", probs=[-0.1, -0.1]),
         _reply(["నమస్కారం"], language="telugu", probs=[-0.1]),
         _reply(["హలో"], language="hindi", probs=[-0.9]),
+        _reply(["हलो"], language="hindi", probs=[-0.9]),
     ])
     seen = []
 
@@ -426,3 +431,83 @@ def test_agreement_excludes_chunks_with_different_detected_languages(capsys):
     err = capsys.readouterr().err
     assert "50% of words agree over 1 same-language chunks" in err
     assert "excluded 1 chunks" in err
+
+
+def test_compare_indic_picks_hindi_when_it_scores_higher(capsys):
+    replies = iter([
+        _reply(["నమస్కారం"], language="telugu", probs=[-0.8]),
+        _reply(["नमस्कार"], language="hindi", probs=[-0.2]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert seen == [None, "hi"]
+    assert [w.w for w in out] == ["नमस्कार"]
+    assert all(w.lang == "hi" for w in out)
+    err = capsys.readouterr().err
+    assert "-0.80/-0.20" in err
+    assert "  *" in err
+
+
+def test_compare_indic_keeps_telugu_when_it_scores_higher(capsys):
+    replies = iter([
+        _reply(["నమస్కారం"], language="telugu", probs=[-0.1]),
+        _reply(["नमस्कार"], language="hindi", probs=[-0.7]),
+    ])
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return next(replies)
+
+    out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert seen == [None, "hi"]
+    assert [w.w for w in out] == ["నమస్కారం"]
+    assert all(w.lang == "te" for w in out)
+    err = capsys.readouterr().err
+    assert "-0.10/-0.70" in err
+    assert "  *" not in err
+
+
+def test_compare_indic_skips_english_chunks():
+    seen = []
+
+    def transport(url, headers, body, timeout):
+        seen.append(_language_value(body))
+        return _reply(["hello"], language="english", probs=[-0.2])
+
+    out = _t(transport, allowed_languages=["te", "hi", "en"]).transcribe("v.mp4")
+    assert seen == [None]
+    assert [w.w for w in out] == ["hello"]
+
+
+def test_no_compare_indic_keeps_the_old_behaviour(capsys):
+    def transport(url, headers, body, timeout):
+        assert _language_value(body) is None
+        return _reply(["నమస్కారం"], language="telugu", probs=[-0.8])
+
+    out = _t(
+        transport, allowed_languages=["te", "hi", "en"], compare_indic=False
+    ).transcribe("v.mp4")
+    assert [w.w for w in out] == ["నమస్కారం"]
+    assert "indic logprobs" not in capsys.readouterr().err
+
+
+def test_compare_indic_skips_on_repeated_429(capsys):
+    waits = []
+    def transport(url, headers, body, timeout):
+        if _language_value(body) == "hi":
+            return 429, {"Retry-After": "1"}, "slow down"
+        return _reply(["నమస్కారం"], language="telugu", probs=[-0.8])
+
+    out = _t(
+        transport, allowed_languages=["te", "hi"], max_attempts=2, sleep=waits.append
+    ).transcribe("v.mp4")
+    assert [w.w for w in out] == ["నమస్కారం"]
+    assert waits == [1.0]
+    err = capsys.readouterr().err
+    assert "compare-indic skipped for hindi" in err and "repeated 429" in err
