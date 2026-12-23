@@ -1,0 +1,13 @@
+data/
+features/
+checkpoints/
+runs/
+*.wav
+*.flac
+*.mp3
+*.npy
+*.npz
+*.pt
+*.pth
+*.onnx
+__pycache__/
