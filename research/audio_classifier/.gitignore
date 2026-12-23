@@ -11,3 +11,5 @@ runs/
 *.pth
 *.onnx
 __pycache__/
+features_smoke/
+*.tar.gz
