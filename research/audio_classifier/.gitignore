@@ -13,3 +13,6 @@ runs/
 __pycache__/
 features_smoke/
 *.tar.gz
+music/
+my_clips/
+*.mp4
