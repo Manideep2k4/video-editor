@@ -25,6 +25,13 @@ face-mediapipe = ["mediapipe>=0.10"]  # optional; Tasks API needs a local .tflit
 asr = [
     "faster-whisper>=1.1",
 ]
+audio = [
+    "torch>=2.0",
+    "transformers>=4.40",
+    "scikit-learn>=1.6",
+    "joblib>=1.3",
+    "numpy>=1.24",
+]
 workers = [
     "celery[redis]>=5.3",
 ]

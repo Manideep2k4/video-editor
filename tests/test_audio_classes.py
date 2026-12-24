@@ -1,12 +1,10 @@
-## WHY: Guard the audio-classifier index field and the music keep rule
-## WHAT: Fake classifiers test index building, CLI wiring and cut_silence protection
+## WHY: Guard the opt-in audio guard and segment merging on fake data
+## WHAT: Tests music-overlap protection, empty/old indexes, merging and skip-on-missing
 ## RAISES: assertion failures identify broken music protection or old-index compatibility
-import sys
-import types
+import builtins
 
 import pytest
 
-from editor.edl import DeleteRange
 from editor.index import AudioClass, MediaIndex, Span, build_index
 from editor.index import __main__ as index_main
 from editor.index import audio_classes as ac
@@ -19,56 +17,87 @@ def test_old_index_without_audio_classes_loads():
         '{"source_id": "v1", "duration_s": 10.0, "silences": [{"s": 2.0, "e": 6.0}]}'
     )
     assert idx.audio_classes == []
-    idx2 = MediaIndex(source_id="v1", duration_s=10.0)
-    patch = run_tool("cut_silence", {}, ToolContext(edl=None, indexes={"v1": idx2}))
-    assert patch.ops == []
+    assert idx.model_dump()["audio_classes"] == []
 
 
-def test_cut_silence_never_deletes_music(edl):
+def test_cut_silence_does_nothing_when_audio_classes_empty(edl):
+    idx = MediaIndex(source_id="v1", duration_s=10.0, silences=[Span(s=3.0, e=7.5)])
+    patch = run_tool("cut_silence", {"min_gap_s": 0.6, "keep_s": 0.15},
+                     ToolContext(edl=edl, indexes={"v1": idx}))
+    assert [(o.start, o.end) for o in patch.ops] == [(pytest.approx(3.15), pytest.approx(7.35))]
+
+
+@pytest.mark.parametrize("conf", [0.0, 0.05, 0.99])
+def test_cut_silence_keeps_ranges_overlapping_music(edl, conf):
     idx = MediaIndex(
-        source_id="v1",
-        duration_s=10.0,
-        silences=[Span(s=0.0, e=10.0)],
-        audio_classes=[AudioClass(s=3.0, e=7.0, label="music")],
+        source_id="v1", duration_s=10.0,
+        silences=[Span(s=0.0, e=10.0), Span(s=20.0, e=25.0)],
+        audio_classes=[AudioClass(s=3.0, e=7.0, label="music", conf=conf)],
     )
     patch = run_tool("cut_silence", {"min_gap_s": 0.6, "keep_s": 0.15},
                      ToolContext(edl=edl, indexes={"v1": idx}))
-    ranges = [(o.start, o.end) for o in patch.ops if isinstance(o, DeleteRange)]
-    assert ranges == [(pytest.approx(0.15), pytest.approx(3.0)),
-                      (pytest.approx(7.0), pytest.approx(9.85))]
-    assert all(o.end <= 3.0 or o.start >= 7.0 for o in patch.ops)
+    # The first range overlaps music (any conf) so it is skipped entirely,
+    # while the unaffected range is still cut.
+    assert [(o.start, o.end) for o in patch.ops] == [(pytest.approx(20.15), pytest.approx(24.85))]
 
 
-def test_cut_silence_drops_range_covered_by_music(edl):
-    idx = MediaIndex(
-        source_id="v1", duration_s=10.0,
-        silences=[Span(s=3.0, e=7.0)],
-        audio_classes=[AudioClass(s=2.0, e=8.0, label="music")],
-    )
-    patch = run_tool("cut_silence", {}, ToolContext(edl=edl, indexes={"v1": idx}))
-    assert patch.ops == []
+def test_merge_segments_joins_overlapping_and_adjacent_same_label():
+    segs = [
+        {"start": 0.0, "end": 3.0, "label": "music", "conf": 0.8},
+        {"start": 1.5, "end": 4.5, "label": "music", "conf": 0.6},
+        {"start": 4.5, "end": 6.0, "label": "speech", "conf": 0.9},
+        {"start": 6.0, "end": 7.5, "label": "music", "conf": 0.7},
+    ]
+    assert ac.merge_segments(segs) == [
+        {"start": 0.0, "end": 4.5, "label": "music", "conf": pytest.approx(0.7)},
+        {"start": 4.5, "end": 6.0, "label": "speech", "conf": 0.9},
+        {"start": 6.0, "end": 7.5, "label": "music", "conf": 0.7},
+    ]
 
 
-def test_build_index_uses_fake_classifier_and_trims_music_from_silences(monkeypatch):
+def test_classify_audio_warns_and_skips_when_head_missing(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(ac, "default_head_path", lambda: tmp_path / "missing.joblib")
+    assert ac.classify_audio("fake.mp4") == []
+    assert "head file missing" in capsys.readouterr().err
+
+
+def test_classify_audio_warns_and_skips_when_deps_missing(monkeypatch, capsys):
+    real_import = builtins.__import__
+
+    def no_joblib(name, *args, **kwargs):
+        if name == "joblib":
+            raise ImportError("No module named 'joblib'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_joblib)
+    assert ac.classify_audio("fake.mp4") == []
+    assert "missing dependency" in capsys.readouterr().err
+
+
+def test_build_index_uses_fake_classifier_segments_and_trims_music(monkeypatch):
     monkeypatch.setattr(pipeline, "probe_duration", lambda path: 10.0)
     monkeypatch.setattr(pipeline, "detect_silences", lambda path, duration: [Span(s=2.0, e=8.0)])
     calls = []
 
     def fake_classifier(path):
         calls.append(path)
-        return [(0.0, 3.0, "speech"), (3.0, 6.0, "music"), (6.0, 10.0, "noise")]
+        return [
+            {"start": 0.0, "end": 3.0, "label": "speech", "conf": 0.91},
+            {"start": 3.0, "end": 6.0, "label": "music", "conf": 0.97},
+            {"start": 6.0, "end": 10.0, "label": "noise", "conf": 0.85},
+        ]
 
     idx = build_index("v1", "fake.mp4", audio_classifier=fake_classifier)
     assert calls == ["fake.mp4"]
-    assert [(c.s, c.e, c.label) for c in idx.audio_classes] == [
-        (0.0, 3.0, "speech"), (3.0, 6.0, "music"), (6.0, 10.0, "noise")
+    assert [(c.s, c.e, c.label, c.conf) for c in idx.audio_classes] == [
+        (0.0, 3.0, "speech", 0.91), (3.0, 6.0, "music", 0.97), (6.0, 10.0, "noise", 0.85)
     ]
     assert [(s.s, s.e) for s in idx.silences] == [(2.0, 3.0), (6.0, 8.0)]
 
 
 def test_cli_audio_classes_flag_wires_classifier(tmp_path, monkeypatch):
-    fake = lambda path: [(0.0, 1.0, "music")]
-    monkeypatch.setattr(ac, "make_classifier", lambda name, device="cpu": fake)
+    fake = lambda path: [{"start": 0.0, "end": 1.0, "label": "music", "conf": 0.9}]
+    monkeypatch.setattr(ac, "classify_audio", lambda path, head_path=None, device="cpu": fake(path))
     seen = {}
 
     def fake_build(source_id, path, transcriber, *, use_vad=False, audio_classifier=None):
@@ -77,22 +106,7 @@ def test_cli_audio_classes_flag_wires_classifier(tmp_path, monkeypatch):
 
     monkeypatch.setattr(index_main, "build_index", fake_build)
     out = tmp_path / "v1.index.json"
-    assert index_main.main(["fake.mp4", "--audio-classes", "ast", "--device", "cpu", "-o", str(out)]) == 0
-    assert seen["audio_classifier"] is fake
+    assert index_main.main(["fake.mp4", "--audio-classes", "--device", "cpu", "-o", str(out)]) == 0
+    assert seen["audio_classifier"] is not None
+    assert seen["audio_classifier"]("fake.mp4") == fake("fake.mp4")
     assert '"audio_classes": []' in out.read_text(encoding="utf-8")
-
-
-def test_audio_classes_dispatch_uses_research_label_audio(monkeypatch):
-    seen = []
-    zs = types.ModuleType("zero_shot_audioset")
-    zs.DEFAULT_MODEL = "MIT/default"
-    zs.SMALL_MODEL = "bookbot/small"
-    zs.label_audio = lambda path, model, device="cpu": (seen.append((path, model, device)) or [(0.0, 3.0, "music")])
-    head = types.ModuleType("label")
-    head.label_audio = lambda path, model, device="cpu": (seen.append((path, model, device)) or [(0.0, 3.0, "speech")])
-    monkeypatch.setitem(sys.modules, "zero_shot_audioset", zs)
-    monkeypatch.setitem(sys.modules, "label", head)
-    assert ac.label_audio("a.mp4", "ast-small", device="cpu") == [(0.0, 3.0, "music")]
-    assert seen[-1] == ("a.mp4", "bookbot/small", "cpu")
-    assert ac.label_audio("a.mp4", "runs/model.npz", device="cpu") == [(0.0, 3.0, "speech")]
-    assert seen[-1] == ("a.mp4", "runs/model.npz", "cpu")

@@ -59,9 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu if no NVIDIA GPU)")
     parser.add_argument("--vad", action="store_true", help="silences from speech detection")
     parser.add_argument(
-        "--audio-classes", default=None, metavar="MODEL_PATH",
-        help="label speech/music/noise spans (ast, ast-small, trained head .npz, or HF AST id); "
-        "music spans are never cut by cut_silence",
+        "--audio-classes", nargs="?", const="", default=None, metavar="HEAD_PATH",
+        help="opt-in: label speech/music/noise with the trained head (default path, or HEAD_PATH); "
+        "silence ranges overlapping music are never cut",
     )
     parser.add_argument(
         "--faces", action="store_true", help="find the speaker's face (for a face-aware crop)"
@@ -138,8 +138,8 @@ def main(argv: list[str] | None = None) -> int:
             args.model, language=args.language, device=args.device
         )
     classifier = None
-    if args.audio_classes:
-        from .audio_classes import make_classifier
+    if args.audio_classes is not None:
+        from .audio_classes import default_head_path, classify_audio
 
         device = args.device
         if device == "auto":
@@ -148,8 +148,9 @@ def main(argv: list[str] | None = None) -> int:
                 device = "cuda" if torch.cuda.is_available() else "cpu"
             except ImportError:
                 device = "cpu"
-        print(f"labelling audio content with {args.audio_classes} ({device})...", file=sys.stderr)
-        classifier = make_classifier(args.audio_classes, device=device)
+        head_path = args.audio_classes or str(default_head_path())
+        print(f"labelling audio content with {head_path} ({device})...", file=sys.stderr)
+        classifier = lambda p: classify_audio(p, head_path=head_path, device=device)
     print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     index = build_index(
         args.source_id, args.video, transcriber, use_vad=args.vad,

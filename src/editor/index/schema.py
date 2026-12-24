@@ -33,6 +33,7 @@ class AudioClass(Span):
     """A time span labelled speech / music / noise by the audio classifier."""
 
     label: str
+    conf: float = Field(default=0.0, ge=0, le=1)
 
 
 class Shot(Span):

@@ -169,15 +169,18 @@ def build_index(
 
     audio_classes: list[AudioClass] = []
     if audio_classifier is not None:
-        spans = audio_classifier(path)
-        audio_classes = sorted(
-            (
-                AudioClass(s=max(0.0, float(s)), e=min(duration, float(e)), label=str(lab))
-                for s, e, lab in spans
-                if float(e) > max(0.0, float(s))
-            ),
-            key=lambda c: (c.s, c.e),
-        )
+        parsed: list[AudioClass] = []
+        for item in audio_classifier(path):
+            if isinstance(item, dict):
+                s, e, lab = item["start"], item["end"], item["label"]
+                conf = float(item.get("conf", 0.0))
+            else:
+                s, e, lab = item
+                conf = 0.0
+            s, e = max(0.0, float(s)), min(duration, float(e))
+            if e > s:
+                parsed.append(AudioClass(s=s, e=e, label=str(lab), conf=conf))
+        audio_classes = sorted(parsed, key=lambda c: (c.s, c.e))
         music = [c for c in audio_classes if c.label == "music"]
         if music:
             silences = subtract_spans(silences, music)

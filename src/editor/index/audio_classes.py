@@ -1,57 +1,98 @@
-## WHY: Give the index builder a content classifier for speech/music/noise
-## WHAT: Wraps the research zero-shot AST or a trained MLP head as label_audio(path)
-## RAISES: ImportError/RuntimeError when the research modules or model are unavailable
-## CHANGE HERE: Model aliases, default checkpoint, device selection
-"""Audio content labelling for MediaIndex (`--audio-classes`).
+## WHY: Classify 3 s audio windows with the chosen trained head, opt-in only
+## WHAT: Lazy-loads head.joblib + MIT AST, returns merged {start,end,label,conf} segments
+## RAISES: nothing for missing deps/head — prints one warning and returns []
+## CHANGE HERE: Head path, window/hop, merge tolerance, warning text
+"""Opt-in speech/music/noise audio classification for MediaIndex.
 
-Heavy ML imports stay lazy so ordinary indexing needs no torch/transformers.
-`model_path` accepts:
-  - "ast" / "audioset": MIT/ast-finetuned-audioset-10-10-0.4593 (zero-shot, no training)
-  - "ast-small" / "audioset-small": bookbot/distil-ast-audioset (smaller fallback)
-  - a path to a trained head `model.npz` (research/audio_classifier/label.py)
-  - any HF AST AudioSet checkpoint id
+Uses the trained head from `research/audio_classifier/models/head.joblib` on
+MIT/ast-finetuned-audioset-10-10-0.4593 hidden-state mean embeddings (3 s
+windows, 1.5 s hop). Heavy ML packages are imported lazily; if they or the
+head file are missing, one warning is printed and classification is skipped.
 """
 from __future__ import annotations
 
 import sys
-from functools import partial
 from pathlib import Path
 
-DEFAULT_AST_MODEL = "MIT/ast-finetuned-audioset-10-10-0.4593"
-SMALL_AST_MODEL = "bookbot/distil-ast-audioset"
+WIN_S = 3.0
+HOP_S = 1.5
 
 
 def _research_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "research" / "audio_classifier"
 
 
-def label_audio(
+def default_head_path() -> Path:
+    return _research_dir() / "models" / "head.joblib"
+
+
+def merge_segments(segments: list[dict], *, tol: float = 1e-3) -> list[dict]:
+    """Merge overlapping or adjacent same-label segments, averaging confidence."""
+    out: list[dict] = []
+    for seg in segments:
+        label = seg["label"]
+        start, end = float(seg["start"]), float(seg["end"])
+        conf = float(seg.get("conf", 0.0))
+        if out and out[-1]["label"] == label and start <= out[-1]["end"] + tol:
+            prev = out[-1]
+            n = prev.pop("_n")
+            n += 1
+            out[-1] = {
+                "start": min(prev["start"], start), "end": max(prev["end"], end),
+                "label": label, "conf": (prev["conf"] * (n - 1) + conf) / n, "_n": n,
+            }
+        else:
+            out.append({
+                "start": start, "end": end,
+                "label": label, "conf": conf, "_n": 1,
+            })
+    for seg in out:
+        seg.pop("_n", None)
+    return out
+
+
+def classify_audio(
     path: str,
-    model_path: str = "ast",
     *,
+    head_path: str | Path | None = None,
     device: str = "cpu",
-) -> list[tuple[float, float, str]]:
-    """Return [(start, end, label), ...] with label in speech/music/noise."""
+) -> list[dict]:
+    """Return merged [{start, end, label, conf}] segments, or [] when skipped."""
+    hp = Path(head_path) if head_path is not None else default_head_path()
+    try:
+        import joblib  # noqa: F401
+        import numpy  # noqa: F401
+        import sklearn  # noqa: F401
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
+    except ImportError as exc:
+        print(
+            f"warning: audio classification skipped (missing dependency: {exc}); "
+            "install `pip install -e '.[audio]'`",
+            file=sys.stderr,
+        )
+        return []
+    if not hp.is_file():
+        print(f"warning: audio classification skipped (head file missing: {hp})", file=sys.stderr)
+        return []
     rdir = _research_dir()
     if not rdir.is_dir():
-        raise FileNotFoundError(f"research classifier folder missing: {rdir}")
+        print(f"warning: audio classification skipped (research modules missing: {rdir})",
+              file=sys.stderr)
+        return []
     if str(rdir) not in sys.path:
         sys.path.insert(0, str(rdir))
+    try:
+        from head import DEFAULT_ENCODER, label_audio
 
-    name = model_path.strip()
-    if name in ("ast", "audioset"):
-        from zero_shot_audioset import DEFAULT_MODEL, label_audio as zs_label
-        return zs_label(path, DEFAULT_MODEL, device=device)
-    if name in ("ast-small", "audioset-small"):
-        from zero_shot_audioset import SMALL_MODEL, label_audio as zs_label
-        return zs_label(path, SMALL_MODEL, device=device)
-    if Path(name).suffix.lower() == ".npz":
-        from label import label_audio as head_label
-        return head_label(path, name, device=device)
-    from zero_shot_audioset import label_audio as zs_label
-    return zs_label(path, name, device=device)
-
-
-def make_classifier(model_path: str, *, device: str = "cpu"):
-    """Callable taking a media path and returning (start, end, label) spans."""
-    return partial(label_audio, model_path=model_path, device=device)
+        spans = label_audio(
+            str(path), hp, win_s=WIN_S, hop_s=HOP_S,
+            device=device, encoder_model=DEFAULT_ENCODER,
+        )
+        return merge_segments([
+            {"start": s, "end": e, "label": lab, "conf": conf}
+            for s, e, lab, conf in spans
+        ])
+    except Exception as exc:  # noqa: BLE001 - opt-in feature must never crash indexing
+        print(f"warning: audio classification skipped ({str(exc)[:160]})", file=sys.stderr)
+        return []
