@@ -1,6 +1,7 @@
 data/
 features/
 checkpoints/
+models/
 runs/
 *.wav
 *.flac

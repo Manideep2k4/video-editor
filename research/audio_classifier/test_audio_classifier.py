@@ -224,3 +224,35 @@ def test_make_test_clips_fake_sources(tmp_path):
         assert rows[0]["s"] == 0.0
     meta = __import__("json").loads((out / "meta.json").read_text(encoding="utf-8"))
     assert all("speech_with_music" in seg for segs in meta["segments"].values() for seg in segs)
+
+
+def test_trained_head_load_and_merge(monkeypatch):
+    import sys, types
+    import head as head_mod
+
+    class FakeScaler:
+        def transform(self, x): return x
+
+    class FakeMLP:
+        def predict_proba(self, x): return np.array([[0.1, 0.8, 0.1], [0.2, 0.7, 0.1]], np.float32)
+
+    fake_joblib = types.ModuleType("joblib")
+    fake_joblib.load = lambda p: (FakeScaler(), FakeMLP(), ["speech", "music", "noise"])
+    monkeypatch.setitem(sys.modules, "joblib", fake_joblib)
+
+    class FakeEmbedder:
+        def __init__(self, *a, **k): pass
+        def embed(self, chunks): return np.zeros((len(chunks), 768), np.float32)
+
+    h = head_mod.TrainedHead("fake.joblib", embedder=FakeEmbedder())
+    labs, conf = h.predict([np.zeros(100, np.float32), np.zeros(100, np.float32)])
+    assert labs == ["music", "music"]
+    assert conf.shape == (2,)
+
+    class FixedHead:
+        def predict(self, chunks):
+            return ["music"] * len(chunks), np.full(len(chunks), 0.75, np.float32)
+
+    monkeypatch.setattr(head_mod, "load_audio", lambda path: np.zeros(SR * 6, np.float32))
+    spans = head_mod.label_audio("a.wav", hop_s=3.0, head=FixedHead())
+    assert spans == [(0.0, 6.0, "music", 0.75)]

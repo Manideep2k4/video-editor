@@ -132,13 +132,13 @@ def evaluate(clips_dir: Path, label_file: Path, *, out_dir: Path,
     """Run all methods on clips in the label file; write results.json + results.md."""
     truth = parse_label_file(label_file, clips_dir)
     if methods is None:
-        from label import label_audio as head_label
+        from head import DEFAULT_HEAD, label_audio as head_label
         from zero_shot_audioset import DEFAULT_MODEL, label_audio as zs_label
 
         methods = {
             "silence_rule": lambda p, d: silence_rule_spans(p, d, noise_db=noise_db, min_s=min_s),
             "zero_shot_audioset": lambda p, d: zs_label(p, DEFAULT_MODEL, hop_s=win_s),
-            "trained_head": lambda p, d: head_label(p, str(out_dir / "model.npz"), hop_s=win_s),
+            "trained_head": lambda p, d: head_label(p, DEFAULT_HEAD, hop_s=win_s),
         }
     y_true: dict[str, list[int]] = {m: [] for m in methods}
     y_pred: dict[str, list[int]] = {m: [] for m in methods}
@@ -244,10 +244,10 @@ def main(argv=None) -> int:
     ap.add_argument("--clips-dir", required=True)
     ap.add_argument("--labels", required=True, help="CSV: file,start,end,label")
     ap.add_argument("--out", default="research/audio_classifier/runs/clips_eval")
-    ap.add_argument("--head-model", default=None, help="path to trained MLP model.npz")
+    ap.add_argument("--head-model", default=None, help="path to trained head.joblib")
     ap.add_argument("--zeroshot-model", default=None)
     ap.add_argument("--small", action="store_true", help="use smaller AudioSet AST checkpoint")
-    ap.add_argument("--encoder", default="facebook/wav2vec2-base", help="head embedding encoder")
+    ap.add_argument("--encoder", default=None, help="AST embedding encoder for head")
     ap.add_argument("--device", default="cpu", help="torch device for AST / head encoder")
     ap.add_argument("--win-s", type=float, default=3.0)
     ap.add_argument("--noise-db", type=float, default=-35.0)
@@ -257,22 +257,27 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     out_dir = Path(args.out)
 
-    from label import label_audio as head_label
-    from zero_shot_audioset import DEFAULT_MODEL, SMALL_MODEL, label_audio as zs_label
+    import head as head_mod
+    from zero_shot_audioset import AudioSetZeroShot, DEFAULT_MODEL, SMALL_MODEL, label_audio as zs_label
 
     methods: dict[str, callable] = {
         "silence_rule": lambda p, d: silence_rule_spans(p, d, noise_db=args.noise_db, min_s=args.min_s),
     }
     if not args.skip_zeroshot:
         zm = SMALL_MODEL if args.small else (args.zeroshot_model or DEFAULT_MODEL)
+        zs = AudioSetZeroShot(zm, device=args.device)
         methods["zero_shot_audioset"] = lambda p, d: zs_label(
-            p, zm, device=args.device, hop_s=args.win_s
+            p, zm, device=args.device, hop_s=args.win_s, embedder=zs
         )
     if not args.skip_head:
-        hm = args.head_model or str(out_dir / "model.npz")
-        methods["trained_head"] = lambda p, d: head_label(
-            p, hm, hop_s=args.win_s, device=args.device, encoder_model=args.encoder
-        )
+        hm = args.head_model or str(head_mod.DEFAULT_HEAD)
+        enc = args.encoder or head_mod.DEFAULT_ENCODER
+        hmodel = head_mod.TrainedHead(hm, encoder_model=enc, device=args.device)
+        methods["trained_head"] = lambda p, d: [
+            (s, e, lab) for s, e, lab, _ in head_mod.label_audio(
+                p, hm, hop_s=args.win_s, device=args.device, encoder_model=enc, head=hmodel
+            )
+        ]
     res = evaluate(Path(args.clips_dir), Path(args.labels), out_dir=out_dir, methods=methods,
                    win_s=args.win_s, noise_db=args.noise_db, min_s=args.min_s)
     print(json.dumps({m: {"macro_f1": r["macro_f1"], "n": r["n"]} for m, r in res["methods"].items()}, indent=2))
