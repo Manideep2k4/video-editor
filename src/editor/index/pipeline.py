@@ -21,7 +21,7 @@ import subprocess
 import sys
 from typing import Protocol
 
-from .schema import Filler, MediaIndex, Span, Word
+from .schema import AudioClass, Filler, MediaIndex, Span, Word
 from .silence import detect_silences
 
 FILLER_WORDS = {"um", "uh", "umm", "uhh", "erm", "er", "ah", "hmm"}
@@ -124,12 +124,33 @@ def tidy_word_times(
     return out, clamped, trimmed
 
 
+def subtract_spans(base: list[Span], cut: list[Span]) -> list[Span]:
+    """Remove every `cut` interval from `base`, keeping the leftover pieces."""
+    out: list[Span] = []
+    for sp in base:
+        parts = [(sp.s, sp.e)]
+        for c in cut:
+            nxt: list[tuple[float, float]] = []
+            for a, b in parts:
+                if c.e <= a or c.s >= b:
+                    nxt.append((a, b))
+                else:
+                    if c.s > a:
+                        nxt.append((a, min(c.s, b)))
+                    if c.e < b:
+                        nxt.append((max(c.e, a), b))
+            parts = nxt
+        out.extend(Span(s=a, e=b) for a, b in parts if b > a)
+    return out
+
+
 def build_index(
     source_id: str,
     path: str,
     transcriber: Transcriber | None = None,
     *,
     use_vad: bool = False,
+    audio_classifier=None,
 ) -> MediaIndex:
     duration = probe_duration(path)
     words = clean_words(transcriber.transcribe(path)) if transcriber else []
@@ -146,6 +167,21 @@ def build_index(
     else:
         silences = detect_silences(path, duration)
 
+    audio_classes: list[AudioClass] = []
+    if audio_classifier is not None:
+        spans = audio_classifier(path)
+        audio_classes = sorted(
+            (
+                AudioClass(s=max(0.0, float(s)), e=min(duration, float(e)), label=str(lab))
+                for s, e, lab in spans
+                if float(e) > max(0.0, float(s))
+            ),
+            key=lambda c: (c.s, c.e),
+        )
+        music = [c for c in audio_classes if c.label == "music"]
+        if music:
+            silences = subtract_spans(silences, music)
+
     words, clamped, trimmed = tidy_word_times(words, silences)
     if clamped or trimmed:
         print(
@@ -158,6 +194,7 @@ def build_index(
         duration_s=duration,
         words=words,
         silences=silences,
+        audio_classes=audio_classes,
         fillers=detect_fillers(words),
     )
 

@@ -4,11 +4,12 @@
 ## CHANGE HERE: Add a name here when it becomes part of the public index API
 from .asr import FasterWhisperTranscriber
 from .pipeline import Transcriber, build_index, detect_fillers
-from .schema import Face, FaceTrack, Filler, MainPoint, Segment, MediaIndex, Shot, Span, Word
+from .schema import AudioClass, Face, FaceTrack, Filler, MainPoint, Segment, MediaIndex, Shot, Span, Word
 from .silence import detect_silences, parse_silencedetect
 from .vad import detect_silences_vad, detect_speech_spans, silences_from_speech
 
 __all__ = [
+    "AudioClass",
     "FasterWhisperTranscriber",
     "Face",
     "FaceTrack",

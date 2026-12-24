@@ -59,6 +59,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu if no NVIDIA GPU)")
     parser.add_argument("--vad", action="store_true", help="silences from speech detection")
     parser.add_argument(
+        "--audio-classes", default=None, metavar="MODEL_PATH",
+        help="label speech/music/noise spans (ast, ast-small, trained head .npz, or HF AST id); "
+        "music spans are never cut by cut_silence",
+    )
+    parser.add_argument(
         "--faces", action="store_true", help="find the speaker's face (for a face-aware crop)"
     )
     parser.add_argument(
@@ -132,8 +137,24 @@ def main(argv: list[str] | None = None) -> int:
         transcriber = FasterWhisperTranscriber(
             args.model, language=args.language, device=args.device
         )
+    classifier = None
+    if args.audio_classes:
+        from .audio_classes import make_classifier
+
+        device = args.device
+        if device == "auto":
+            try:
+                import torch
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+            except ImportError:
+                device = "cpu"
+        print(f"labelling audio content with {args.audio_classes} ({device})...", file=sys.stderr)
+        classifier = make_classifier(args.audio_classes, device=device)
     print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
-    index = build_index(args.source_id, args.video, transcriber, use_vad=args.vad)
+    index = build_index(
+        args.source_id, args.video, transcriber, use_vad=args.vad,
+        audio_classifier=classifier,
+    )
     if supplied is not None:
         from .align_text import align_transcript
 
@@ -200,7 +221,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(text)
     if args.out:
-        print(f"saved {args.out}: {len(index.words)} words, {len(index.silences)} silences", file=sys.stderr)
+        print(
+            f"saved {args.out}: {len(index.words)} words, {len(index.silences)} silences, "
+            f"{len(getattr(index, 'audio_classes', []))} audio classes",
+            file=sys.stderr,
+        )
     return 0
 
 

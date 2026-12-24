@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetOutput
 from ..edl.schema import MIN_CLIP_S, AspectName, Caption, Crop
 from ..index.highlights import best_windows
+from ..index.pipeline import subtract_spans
+from ..index.schema import Span
 from .registry import ToolContext, tool
 
 
@@ -31,6 +33,9 @@ class CutSilenceParams(BaseModel):
 def cut_silence(ctx: ToolContext, p: CutSilenceParams) -> Patch:
     ops = []
     for idx in ctx.indexes.values():
+        # Music/singing is content to keep, never dead air, even if the energy
+        # rule or an old index's silence list says otherwise.
+        music = [Span(s=c.s, e=c.e) for c in idx.audio_classes if c.label == "music"]
         for sp in idx.silences:
             if sp.e - sp.s < p.min_gap_s:
                 continue
@@ -47,8 +52,12 @@ def cut_silence(ctx: ToolContext, p: CutSilenceParams) -> Patch:
                     end = w.s
                 if end <= start:
                     break
-            if end - start >= MIN_CLIP_S:
-                ops.append(DeleteRange(source_id=idx.source_id, start=start, end=end))
+            if end - start < MIN_CLIP_S:
+                continue
+            parts = subtract_spans([Span(s=start, e=end)], music) if music else [Span(s=start, e=end)]
+            for part in parts:
+                if part.e - part.s >= MIN_CLIP_S:
+                    ops.append(DeleteRange(source_id=idx.source_id, start=part.s, end=part.e))
     return Patch(ops=ops, note=f"cut {len(ops)} silent gaps of {p.min_gap_s}s or more")
 
 

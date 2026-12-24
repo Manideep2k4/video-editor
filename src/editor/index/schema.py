@@ -29,6 +29,12 @@ class Filler(Span):
     type: str
 
 
+class AudioClass(Span):
+    """A time span labelled speech / music / noise by the audio classifier."""
+
+    label: str
+
+
 class Shot(Span):
     id: int
     caption: str | None = None  # filled lazily by a VLM, only when a tool needs it
@@ -74,6 +80,7 @@ class MediaIndex(BaseModel):
     duration_s: float = Field(gt=0)
     words: list[Word] = Field(default_factory=list)
     silences: list[Span] = Field(default_factory=list)
+    audio_classes: list[AudioClass] = Field(default_factory=list)  # empty when classifier off
     fillers: list[Filler] = Field(default_factory=list)
     shots: list[Shot] = Field(default_factory=list)
     faces: list[Face] = Field(default_factory=list)
