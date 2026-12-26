@@ -1,7 +1,7 @@
 ## WHY: Keep one ffmpeg command as the only bridge from EDL to video
 ## WHAT: Builds cuts, crops, silence padding and caption filters for an EDL
 ## RAISES: ValueError for unsupported aspect ratios or unsafe paths
-## CHANGE HERE: Filter graph and output sizing; keep known limits documented
+## CHANGE HERE: Filter graph, quality presets and output sizing; keep known limits documented
 """Turn an EDL into one ffmpeg command.
 
 Known limits (TODO): no transitions;
@@ -12,9 +12,48 @@ with libass.
 
 from __future__ import annotations
 
+import json
+import subprocess
+from pathlib import Path
+
 from ..edl import Edl
 
 RESOLUTION = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
+
+# (x264 preset, CRF) chosen from the 30 s CRF x preset matrix (see README).
+QUALITY_PRESETS = {
+    "fast": ("veryfast", 23),
+    "balanced": ("medium", 20),
+    "high": ("medium", 18),
+}
+_LAYOUTS = {1: "mono", 2: "stereo", 4: "quad", 6: "5.1", 8: "7.1"}
+
+
+def quality_params(quality: str) -> tuple[str, int]:
+    """Return (preset, crf) for a named quality level."""
+    try:
+        return QUALITY_PRESETS[quality]
+    except KeyError:
+        raise ValueError(
+            f"unknown quality '{quality}' (choose from {', '.join(QUALITY_PRESETS)})"
+        ) from None
+
+
+def _probe_audio(path: str, ffmpeg: str) -> tuple[int, int] | None:
+    """(sample_rate, channels) of the first audio stream, or None if unavailable."""
+    ffprobe = str(Path(ffmpeg).with_name("ffprobe")) if Path(ffmpeg).name == "ffmpeg" else "ffprobe"
+    try:
+        done = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+             "stream=sample_rate,channels", "-of", "json", path],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        stream = json.loads(done.stdout)["streams"][0]
+        return int(stream["sample_rate"]), int(stream["channels"])
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
+        return None
 
 
 def output_size(edl: Edl) -> tuple[int, int]:
@@ -86,11 +125,15 @@ def build_command(
     fps: int = 30,
     ffmpeg: str = "ffmpeg",
     max_long_edge: int | None = None,
-    preset: str = "veryfast",
-    crf: int = 23,
+    preset: str | None = None,
+    crf: int | None = None,
+    quality: str = "balanced",
 ) -> list[str]:
     if not edl.clips:
         raise ValueError("cannot render an empty timeline")
+    q_preset, q_crf = quality_params(quality)
+    preset = q_preset if preset is None else preset
+    crf = q_crf if crf is None else crf
 
     width, height = output_size(edl)
     if max_long_edge and max(width, height) > max_long_edge:
@@ -98,6 +141,15 @@ def build_command(
         width = max(2, int(width * scale) // 2 * 2)
         height = max(2, int(height * scale) // 2 * 2)
     index_of = {s.id: i for i, s in enumerate(edl.sources)}
+    # Keep the source's native sample rate/channels. Only resample when multiple
+    # audio sources disagree, and then match the first source instead of 48 kHz stereo.
+    probed_audio = {
+        s.id: _probe_audio(s.path, ffmpeg) for s in edl.sources if s.has_audio
+    }
+    known_formats = [f for f in probed_audio.values() if f]
+    target_rate, target_channels = known_formats[0] if known_formats else (48000, 2)
+    target_layout = _LAYOUTS.get(target_channels, "stereo")
+    needs_normalise = len(set(known_formats)) > 1
 
     cmd = [ffmpeg, "-y"]
     for s in edl.sources:
@@ -125,12 +177,16 @@ def build_command(
             a = f"[{i}:a]atrim=start={c.start:.3f}:end={c.end:.3f},asetpts=PTS-STARTPTS"
             if c.speed != 1.0:
                 a += f",atempo={c.speed:g}"  # validator keeps speed within atempo's 0.5-2.0
-            # concat needs every piece in the same audio format
-            a += f",aformat=sample_rates=48000:channel_layouts=stereo[a{n}]"
+            if needs_normalise:
+                rate, channels = probed_audio.get(c.source_id) or (target_rate, target_channels)
+                layout = _LAYOUTS.get(channels, "stereo")
+                a += f",aformat=sample_rates={rate}:channel_layouts={layout}"
+            a += f"[a{n}]"
         else:
             seconds = (c.end - c.start) / c.speed
             a = (
-                f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds:.3f},"
+                f"anullsrc=r={target_rate}:cl={target_layout},"
+                f"atrim=duration={seconds:.3f},"
                 f"asetpts=PTS-STARTPTS[a{n}]"
             )
         parts += [v, a]
@@ -161,6 +217,8 @@ def build_command(
         str(crf),
         "-c:a",
         "aac",
+        "-b:a",
+        "128k",
         output_path,
     ]
     return cmd

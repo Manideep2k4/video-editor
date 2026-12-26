@@ -25,6 +25,7 @@ from ..edl import Source, new_edl
 from ..index import MediaIndex
 from ..index.schema import Filler, Span, Word
 from ..llm import ConfigError, client_from_env
+from ..render.ffmpeg import QUALITY_PRESETS
 from .factory import make_planner
 from .loop import run_agent
 from .verify import PREVIEW_FINDING_CODES
@@ -119,6 +120,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--video", help="the source video file (needed with --render)")
     parser.add_argument("--render", metavar="OUT.mp4", help="render the edited video to this file")
     parser.add_argument(
+        "--quality",
+        choices=sorted(QUALITY_PRESETS),
+        default="balanced",
+        help="final encode quality: fast (CRF 23 veryfast), balanced (CRF 20 medium, default), "
+        "high (CRF 18 medium); preview proxies stay fast/low",
+    )
+    parser.add_argument(
         "--no-burn-captions",
         action="store_true",
         help="write only the .srt file instead of burning captions into the picture",
@@ -206,11 +214,11 @@ def main(argv: list[str] | None = None) -> int:
         f"aspect {result.edl.output.aspect}"
     )
     if args.render:
-        return _render(result.edl, args.render, not args.no_burn_captions, args.caption_font)
+        return _render(result.edl, args.render, not args.no_burn_captions, args.caption_font, args.quality)
     return 0
 
 
-def _render(edl, out: str, burn: bool, font: str | None = None) -> int:
+def _render(edl, out: str, burn: bool, font: str | None = None, quality: str = "balanced") -> int:
     import subprocess
 
     from ..render import build_command, to_srt
@@ -225,7 +233,7 @@ def _render(edl, out: str, burn: bool, font: str | None = None) -> int:
             "Nirmala UI" if os.name == "nt" else None
         )
         cmd = build_command(
-            edl, out, srt_path=srt_path if burn else None, caption_font=font
+            edl, out, srt_path=srt_path if burn else None, caption_font=font, quality=quality
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

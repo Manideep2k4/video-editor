@@ -47,6 +47,80 @@ def test_preview_kwargs_lower_resolution_and_encoder_cost(edl):
     assert cmd[cmd.index("-crf") + 1] == "28"
 
 
+def test_quality_presets_map_to_encoder_settings(edl, monkeypatch):
+    # Avoid ffprobe dependency in unit test; no-audio probe path.
+    import editor.render.ffmpeg as ff
+
+    monkeypatch.setattr(ff, "_probe_audio", lambda *a, **k: None)
+    fast = build_command(edl, "o.mp4", quality="fast")
+    balanced = build_command(edl, "o.mp4", quality="balanced")
+    high = build_command(edl, "o.mp4", quality="high")
+    assert fast[fast.index("-preset") + 1] == "veryfast"
+    assert fast[fast.index("-crf") + 1] == "23"
+    assert balanced[balanced.index("-preset") + 1] == "medium"
+    assert balanced[balanced.index("-crf") + 1] == "20"
+    assert high[high.index("-preset") + 1] == "medium"
+    assert high[high.index("-crf") + 1] == "18"
+
+
+def test_explicit_preset_crf_override_quality(edl, monkeypatch):
+    import editor.render.ffmpeg as ff
+
+    monkeypatch.setattr(ff, "_probe_audio", lambda *a, **k: None)
+    cmd = build_command(edl, "o.mp4", quality="high", preset="ultrafast", crf=28)
+    assert cmd[cmd.index("-preset") + 1] == "ultrafast"
+    assert cmd[cmd.index("-crf") + 1] == "28"
+
+
+def test_audio_keeps_source_format_when_single_source(edl, monkeypatch):
+    import editor.render.ffmpeg as ff
+
+    monkeypatch.setattr(ff, "_probe_audio", lambda *a, **k: (22050, 1))
+    cmd = build_command(edl, "o.mp4")
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    # no forced resample to 48k/stereo; keep native format
+    assert "aformat=sample_rates=48000:channel_layouts=stereo" not in graph
+    assert "anullsrc" not in graph or "r=48000" not in graph
+    # aac bitrate capped
+    assert cmd[cmd.index("-b:a") + 1] == "128k"
+
+
+def test_audio_normalises_when_sources_differ(monkeypatch):
+    import editor.render.ffmpeg as ff
+
+    edl = new_edl(
+        [
+            Source(id="a", path="a.mp4", duration_s=5.0, has_audio=True),
+            Source(id="b", path="b.mp4", duration_s=5.0, has_audio=True),
+        ]
+    )
+    edl.clips = [
+        __import__("editor.edl.schema", fromlist=["Clip"]).Clip(id="c1", source_id="a", start=0.0, end=1.0),
+        __import__("editor.edl.schema", fromlist=["Clip"]).Clip(id="c2", source_id="b", start=0.0, end=1.0),
+    ]
+
+    def fake_probe(path, ffmpeg):
+        return (22050, 1) if path == "a.mp4" else (48000, 2)
+
+    monkeypatch.setattr(ff, "_probe_audio", fake_probe)
+    cmd = build_command(edl, "o.mp4")
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "aformat=sample_rates=22050:channel_layouts=mono" in graph
+    assert "aformat=sample_rates=48000:channel_layouts=stereo" in graph
+
+
+def test_silent_source_uses_first_known_audio_format(monkeypatch):
+    import editor.render.ffmpeg as ff
+
+    edl = new_edl([Source(id="a", path="a.mp4", duration_s=5.0, has_audio=False)])
+    monkeypatch.setattr(ff, "_probe_audio", lambda *a, **k: None)
+    cmd = build_command(edl, "o.mp4")
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    # default fallback when no audio probed
+    assert "anullsrc=r=48000:cl=stereo" in graph
+    assert cmd[cmd.index("-b:a") + 1] == "128k"
+
+
 def test_srt_times_follow_the_cuts(edl):
     edl.captions = [Caption(source_id="v1", start=9.0, end=10.0, text="after the cut")]
     edl = apply_patch(edl, Patch(ops=[DeleteRange(source_id="v1", start=5, end=8)]))

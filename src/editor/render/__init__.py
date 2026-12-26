@@ -3,6 +3,6 @@
 ## RAISES: re-export errors follow the imported modules
 ## CHANGE HERE: Add a name here when it becomes part of the public render API
 from .captions import program_cues, to_srt
-from .ffmpeg import build_command
+from .ffmpeg import QUALITY_PRESETS, build_command, quality_params
 
-__all__ = ["build_command", "program_cues", "to_srt"]
+__all__ = ["QUALITY_PRESETS", "build_command", "program_cues", "quality_params", "to_srt"]

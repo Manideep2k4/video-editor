@@ -90,12 +90,13 @@ def test_render_preview_uses_low_res_fast_settings(edl, tmp_path, monkeypatch):
         },
     )
     result = render_preview(edl, tmp_path / "p.mp4", fps=2, long_edge=360)
-    cmd = commands[0]
-    graph = cmd[cmd.index("-filter_complex") + 1]
+    # build_command probes audio (ffprobe) before invoking ffmpeg.
+    render_cmd = next(c for c in commands if c and c[0] != "ffprobe")
+    graph = render_cmd[render_cmd.index("-filter_complex") + 1]
     assert "scale=360:202" in graph
     assert "fps=2" in graph
-    assert cmd[cmd.index("-preset") + 1] == "ultrafast"
-    assert cmd[cmd.index("-crf") + 1] == "28"
+    assert render_cmd[render_cmd.index("-preset") + 1] == "ultrafast"
+    assert render_cmd[render_cmd.index("-crf") + 1] == "28"
     assert result.frames == 40
 
 
