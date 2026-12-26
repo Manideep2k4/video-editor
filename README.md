@@ -38,6 +38,14 @@ Measured on the 135 seeded 3 s test windows (`research/audio_classifier/eval_cli
 
 The trained head beats zero-shot by 0.021 macro F1 (≥ 0.01 rule) and cuts 38× less music. See [research/audio_classifier/README.md](research/audio_classifier/README.md).
 
+## Visual importance (`--visual-importance`, opt-in)
+
+`python -m editor.index talk.mp4 --asr --visual-importance` samples one mid-clip frame per 2 s (224x224 center crop) and embeds it with CLIP ViT-B/32 (`openai/clip-vit-base-patch32`) into a sidecar `<video>.clip.npz` (`features` float16 `[T,512]`, `clip_s`, `model`). Embeddings are never written into the index JSON.
+
+`suggest_reel` loads the sidecar when present and fuses highlight scores with a query-conditioned CLIP cosine score by per-segment rank average (falls back to a generic "interesting moment" query). If `transformers`/`torch`/model weights are unavailable, indexing prints one warning and skips; `suggest_reel` behaves exactly as before when no sidecar exists. No new default dependency; use the existing ML env (torch/transformers) and `pip install -e ".[dev]"` for the rest.
+
+**QVHighlights test confirmation** (CLIP cosine, official `standalone_eval`, no tuning; `research/highlight_model/confirm_test.py`): k=1 (no smoothing) mAP 36.68 / Hit@1 61.28; k=3 smoothing mAP 39.42 / Hit@1 65.56. (Val reference: k=1 37.01/63.03, k=3 39.90/67.03; see `research/highlight_model/README.md`.) Limits: validated on QVHighlights vlogs/news-style clips with 2 s clip granularity; not validated on talking-head/podcast reels, and frame sampling here is one mid-clip ffmpeg frame (not the dataset's precomputed 0.5 fps feature stream).
+
 ## Checks
 
 ```bash

@@ -283,6 +283,23 @@ def _reel_windows(idx, p: SuggestReelParams) -> tuple[list, bool]:
     return [], False
 
 
+def _visual_rescore(ctx: ToolContext, idx):
+    """Blend in CLIP visual scores when a <video>.clip.npz sidecar exists."""
+    from ..index.visual_importance import _GENERIC_QUERY, fuse_highlights, load_sidecar, score_query
+
+    src = next((s for s in ctx.edl.sources if s.id == idx.source_id), None)
+    if src is None:
+        return idx
+    emb = load_sidecar(src.path)
+    if emb is None:
+        return idx
+    query = (ctx.intent or "").strip()[:200] or _GENERIC_QUERY
+    scores = score_query(emb, query)
+    if scores is None:
+        return idx
+    return idx.model_copy(update={"highlights": fuse_highlights(idx.highlights, scores)})
+
+
 @tool(
     "suggest_reel",
     "Pick the best moment of a long spoken video for a short reel and keep only that part (everything else is cut). Use for 'best part', 'highlight', 'make a 45 second reel from this talk'. Needs highlight data in the index. Set min_s and max_s to match a requested length. Combine with set_aspect and add_captions for a finished reel.",
@@ -297,6 +314,7 @@ def suggest_reel(ctx: ToolContext, p: SuggestReelParams) -> Patch:
                 f"{idx.source_id} has no highlight data. Run: python -m editor.index.highlights <index.json>"
             )
             continue
+        idx = _visual_rescore(ctx, idx)
         windows, relaxed = _reel_windows(idx, p)
         if len(windows) < p.rank:
             notes.append(

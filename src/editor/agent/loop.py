@@ -121,7 +121,7 @@ def run_agent(
     preview_path = Path(preview_dir) if preview_dir is not None else Path(".")
 
     try:
-        current, steps = _execute(plan, edl, indexes)
+        current, steps = _execute(plan, edl, indexes, intent=intent)
         findings, preview = _checks(
             intent, edl, current, indexes,
             verify_preview=verify_preview, preview_dir=preview_path, attempt=0,
@@ -137,7 +137,7 @@ def run_agent(
                 break
             if not retry.calls:
                 break
-            cand, cand_steps = _execute(retry, edl, indexes)
+            cand, cand_steps = _execute(retry, edl, indexes, intent=intent)
             cand_findings, cand_preview = _checks(
                 intent, edl, cand, indexes,
                 verify_preview=verify_preview, preview_dir=preview_path, attempt=1,
@@ -162,11 +162,13 @@ def run_agent(
             tmp.cleanup()
 
 
-def _execute(plan: Plan, edl: Edl, indexes: dict[str, MediaIndex]) -> tuple[Edl, list[Step]]:
+def _execute(
+    plan: Plan, edl: Edl, indexes: dict[str, MediaIndex], *, intent: str = ""
+) -> tuple[Edl, list[Step]]:
     current = edl
     steps: list[Step] = []
     for call in plan.calls:
-        ctx = ToolContext(edl=current, indexes=indexes)
+        ctx = ToolContext(edl=current, indexes=indexes, intent=intent)
         try:
             patch = run_tool(call.name, call.params, ctx)
         except ToolError as exc:

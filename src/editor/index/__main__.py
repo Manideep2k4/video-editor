@@ -64,6 +64,11 @@ def main(argv: list[str] | None = None) -> int:
         "silence ranges overlapping music are never cut",
     )
     parser.add_argument(
+        "--visual-importance", action="store_true",
+        help="opt-in: embed one mid-clip frame per 2 s with CLIP ViT-B/32 into <video>.clip.npz "
+        "for query-conditioned reel ranking (no embeddings in the JSON)",
+    )
+    parser.add_argument(
         "--faces", action="store_true", help="find the speaker's face (for a face-aware crop)"
     )
     parser.add_argument(
@@ -151,6 +156,18 @@ def main(argv: list[str] | None = None) -> int:
         head_path = args.audio_classes or str(default_head_path())
         print(f"labelling audio content with {head_path} ({device})...", file=sys.stderr)
         classifier = lambda p: classify_audio(p, head_path=head_path, device=device)
+    if args.visual_importance:
+        from .visual_importance import embed_video_to_sidecar
+
+        device = args.device
+        if device == "auto":
+            try:
+                import torch
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+            except ImportError:
+                device = "cpu"
+        print(f"embedding visual clips with CLIP ({device})...", file=sys.stderr)
+        embed_video_to_sidecar(args.video, device=device)
     print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     index = build_index(
         args.source_id, args.video, transcriber, use_vad=args.vad,

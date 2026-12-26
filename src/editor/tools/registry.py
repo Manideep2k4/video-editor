@@ -27,6 +27,7 @@ class ToolError(Exception):
 class ToolContext:
     edl: Edl
     indexes: dict[str, MediaIndex]
+    intent: str = ""  # user request, for opt-in query-conditioned visual scoring
 
 
 @dataclass(frozen=True)
