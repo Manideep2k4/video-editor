@@ -15,7 +15,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Crop, Edl, Output
+from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Crop, Edl
 from .validator import ValidationIssue, validate_edl
 
 
@@ -52,8 +52,16 @@ class SetClipCrops(BaseModel):
     crops: list[Crop | None]
 
 
+class SetGrade(BaseModel):
+    """Apply one named colour grade to the whole output."""
+
+    op: Literal["set_grade"] = "set_grade"
+    look: str
+
+
 PatchOp = Annotated[
-    Union[DeleteRange, AddCaptions, SetOutput, SetClipCrops], Field(discriminator="op")
+    Union[DeleteRange, AddCaptions, SetOutput, SetClipCrops, SetGrade],
+    Field(discriminator="op"),
 ]
 
 
@@ -93,7 +101,9 @@ def apply_patch(edl: Edl, patch: Patch) -> Edl:
         elif isinstance(op, AddCaptions):
             new.captions = list(op.captions) if op.replace else new.captions + list(op.captions)
         elif isinstance(op, SetOutput):
-            new.output = Output(aspect=op.aspect)
+            new.output = new.output.model_copy(update={"aspect": op.aspect})
+        elif isinstance(op, SetGrade):
+            new.output = new.output.model_copy(update={"grade": op.look})
         elif isinstance(op, SetClipCrops):
             if len(op.crops) != len(new.clips):
                 raise PatchError(

@@ -25,6 +25,7 @@ MIN_SPEED = 0.5
 MAX_SPEED = 2.0
 
 AspectName = Literal["16:9", "9:16", "1:1"]
+GRADE_NAMES = ("warm", "cool", "cinematic", "vintage", "bw", "vivid")
 
 
 class Source(BaseModel):
@@ -68,6 +69,7 @@ class Caption(BaseModel):
 
 class Output(BaseModel):
     aspect: AspectName = "16:9"
+    grade: str | None = None
 
 
 class Edl(BaseModel):

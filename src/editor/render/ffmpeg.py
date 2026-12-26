@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 
 from ..edl import Edl
+from .grades import GRADES
 
 RESOLUTION = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
 
@@ -195,6 +196,12 @@ def build_command(
     parts.append(f"{labels}concat=n={len(edl.clips)}:v=1:a=1[v][a]")
 
     video_label = "[v]"
+    grade = edl.output.grade
+    if grade:
+        if grade not in GRADES:
+            raise ValueError(f"unknown colour grade '{grade}'")
+        parts.append(f"[v]{GRADES[grade]}[vgraded]")
+        video_label = "[vgraded]"
     if srt_path:
         parts.append(
             f"[v]subtitles='{_escape_filter_path(srt_path)}':original_size={width}x{height}"

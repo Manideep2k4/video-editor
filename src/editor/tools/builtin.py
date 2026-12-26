@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
-from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetOutput
+from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetGrade, SetOutput
 from ..edl.schema import MIN_CLIP_S, AspectName, Caption, Crop
 from ..index.highlights import best_windows
 from .registry import ToolContext, tool
@@ -246,6 +248,21 @@ def set_aspect(ctx: ToolContext, p: SetAspectParams) -> Patch:
             has_faces = any(i.faces or i.face_tracks for i in ctx.indexes.values())
             note += " (cropped around the speaker)" if has_faces else " (no face data, centered crop)"
     return Patch(ops=ops, note=note)
+
+
+class GradeParams(BaseModel):
+    look: Literal["warm", "cool", "cinematic", "vintage", "bw", "vivid"] = Field(
+        description="Colour grade for the whole output."
+    )
+
+
+@tool(
+    "grade",
+    "Apply a colour grade to the whole video: warm, cool, cinematic, vintage, bw (black and white) or vivid.",
+    GradeParams,
+)
+def grade(ctx: ToolContext, p: GradeParams) -> Patch:
+    return Patch(ops=[SetGrade(look=p.look)], note=f"grade: {p.look}")
 
 
 class SuggestReelParams(BaseModel):

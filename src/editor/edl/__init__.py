@@ -8,6 +8,7 @@ from .patch import (
     Patch,
     PatchError,
     SetClipCrops,
+    SetGrade,
     SetOutput,
     apply_patch,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "Patch",
     "PatchError",
     "SetClipCrops",
+    "SetGrade",
     "SetOutput",
     "Source",
     "ValidationIssue",

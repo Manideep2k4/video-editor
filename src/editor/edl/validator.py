@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from .schema import MAX_SPEED, MIN_CLIP_S, MIN_SPEED, Edl
+from .schema import GRADE_NAMES, MAX_SPEED, MIN_CLIP_S, MIN_SPEED, Edl
 
 EPS = 1e-6
 
@@ -37,6 +37,15 @@ def validate_edl(edl: Edl) -> list[ValidationIssue]:
     if not edl.clips:
         issues.append(
             ValidationIssue(code="empty_timeline", message="the edit has no clips")
+        )
+
+    if edl.output.grade is not None and edl.output.grade not in GRADE_NAMES:
+        issues.append(
+            ValidationIssue(
+                code="unknown_grade",
+                message=f"unknown colour grade '{edl.output.grade}' (choose from {', '.join(GRADE_NAMES)})",
+                path="output.grade",
+            )
         )
 
     seen_clip_ids: set[str] = set()

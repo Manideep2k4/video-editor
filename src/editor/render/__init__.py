@@ -4,5 +4,6 @@
 ## CHANGE HERE: Add a name here when it becomes part of the public render API
 from .captions import program_cues, to_srt
 from .ffmpeg import QUALITY_PRESETS, build_command, quality_params
+from .grades import GRADES
 
-__all__ = ["QUALITY_PRESETS", "build_command", "program_cues", "quality_params", "to_srt"]
+__all__ = ["GRADES", "QUALITY_PRESETS", "build_command", "program_cues", "quality_params", "to_srt"]

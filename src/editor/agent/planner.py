@@ -63,4 +63,18 @@ class RuleBasedPlanner:
             calls.append(ToolCall(name="set_aspect", params={"aspect": "9:16"}))
         elif any(k in text for k in ("square", "1:1")):
             calls.append(ToolCall(name="set_aspect", params={"aspect": "1:1"}))
+        for patterns, look in (
+            (("cinematic",), "cinematic"),
+            (("warm",), "warm"),
+            (("cool",), "cool"),
+            (("vintage",), "vintage"),
+            ((r"black and white|b&w|monochrome",), "bw"),
+            (("vivid",), "vivid"),
+        ):
+            if any(
+                (re.search(p, text) if any(ch in p for ch in ("|", "\\", "(", "[")) else p in text)
+                for p in patterns
+            ):
+                calls.append(ToolCall(name="grade", params={"look": look}))
+                break
         return Plan(calls=calls, source=self.name)
