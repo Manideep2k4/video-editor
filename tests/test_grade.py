@@ -64,6 +64,30 @@ def test_real_ffmpeg_render_each_look(look, tmp_path):
     assert out.is_file() and out.stat().st_size > 0
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_grade_with_burned_captions_renders(tmp_path):
+    src = tmp_path / "src.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "testsrc=duration=1:size=160x90:rate=10", "-c:v", "libx264",
+         "-preset", "ultrafast", str(src)],
+        check=True, capture_output=True,
+    )
+    srt = tmp_path / "one.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:00,900\nhello\n", encoding="utf-8")
+    out = tmp_path / "graded_captioned.mp4"
+    edl = Edl.model_validate({
+        "sources": [{"id": "v1", "path": str(src), "duration_s": 1.0, "has_audio": False}],
+        "clips": [{"id": "c1", "source_id": "v1", "start": 0.0, "end": 1.0}],
+        "output": {"aspect": "16:9", "grade": "cinematic"},
+    })
+    cmd = build_command(edl, str(out), srt_path=str(srt), preset="ultrafast", crf=28)
+    assert "[vgraded]subtitles=" in cmd[cmd.index("-filter_complex") + 1]
+    done = subprocess.run(cmd, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-600:]
+    assert out.is_file() and out.stat().st_size > 0
+
+
 @pytest.mark.parametrize("intent,look", [
     ("make it cinematic", "cinematic"),
     ("warm tone please", "warm"),

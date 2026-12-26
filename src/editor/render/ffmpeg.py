@@ -204,7 +204,7 @@ def build_command(
         video_label = "[vgraded]"
     if srt_path:
         parts.append(
-            f"[v]subtitles='{_escape_filter_path(srt_path)}':original_size={width}x{height}"
+            f"{video_label}subtitles='{_escape_filter_path(srt_path)}':original_size={width}x{height}"
             f"{_fonts_arg(fonts_dir)}:force_style='{_caption_style(caption_font)}'[vout]"
         )
         video_label = "[vout]"
