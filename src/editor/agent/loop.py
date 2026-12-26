@@ -22,7 +22,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from ..edl import Edl, PatchError, apply_patch
+from ..edl import Edl, Patch, PatchError, apply_patch
 from ..index import MediaIndex
 from ..preview import PreviewResult, render_preview
 from ..tools import ToolContext, ToolError, run_tool
@@ -44,6 +44,7 @@ class Step(BaseModel):
     note: str = ""
     ops: int = 0
     error: str = ""
+    patch: "Patch | None" = None  # kept so the user can inspect or re-apply individual steps
 
 
 class AgentResult(BaseModel):
@@ -204,6 +205,7 @@ def _execute(
                 status="applied",
                 note=patch.note,
                 ops=len(patch.ops),
+                patch=patch,
             )
         )
 
