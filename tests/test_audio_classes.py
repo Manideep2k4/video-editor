@@ -2,6 +2,8 @@
 ## WHAT: Tests music-overlap protection, empty/old indexes, merging and skip-on-missing
 ## RAISES: assertion failures identify broken music protection or old-index compatibility
 import builtins
+import sys
+import types
 
 import pytest
 
@@ -56,6 +58,10 @@ def test_merge_segments_joins_overlapping_and_adjacent_same_label():
 
 
 def test_classify_audio_warns_and_skips_when_head_missing(tmp_path, capsys, monkeypatch):
+    # CI installs only `.[dev]`, so stub the optional audio deps to reach the head-file check.
+    for name in ("joblib", "numpy", "sklearn", "torch", "transformers"):
+        if name not in sys.modules:
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     monkeypatch.setattr(ac, "default_head_path", lambda: tmp_path / "missing.joblib")
     assert ac.classify_audio("fake.mp4") == []
     assert "head file missing" in capsys.readouterr().err
