@@ -13,3 +13,4 @@ data/
 *.wav
 evals/report.json
 evals/fixtures/*.srt
+.cache/
