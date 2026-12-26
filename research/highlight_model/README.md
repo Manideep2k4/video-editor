@@ -73,3 +73,15 @@ Run via `improvements.py smooth`, `... r2_2`, `... r2_3`, `... r2_4 --smooth-k 3
 **Win rule:** mean mAP > 37.01 + seed std. **Step 4 is a WIN** (37.99 > 37.01 + 0.19 = 37.20, CLIP-only at inference); steps 2 and 3 are not. Per-seed best epochs for step 4: 37.85/63.68 (e8), 38.26/63.55 (e7), 37.87/62.84 (e7). Note: zero-training smoothing k=3 (39.90 / 67.03) still scores higher than every trained model, but has no seed std and is a post-process rather than a trained variant.
 
 Compute: GTX 1650 (CUDA); disk-backed memmap CLIP cache (`data/cache/`, git-ignored) kept process RAM at ~0.7–0.9 GB; BLIP features read on the fly for round-1 variant A only. Official metric functions from `standalone_eval/eval.py` are called in-process with a serial pool wrapper (identical values to the CLI, e.g. k=1 reproduces 37.01 / 63.03), avoiding multiprocessing spawn overhead.
+
+
+## Test-split confirmation (CLIP cosine, official eval, no tuning)
+
+Run: `PYTHONPATH=research/highlight_model python research/highlight_model/confirm_test.py` (reads `highlight_test_with_gt.jsonl`, precomputed CLIP features).
+
+| split/method | HL mAP | HIT@1 |
+| --- | ---: | ---: |
+| test, k=1 (no smoothing) | 36.68 | 61.28 |
+| test, k=3 smoothing | 39.42 | 65.56 |
+
+Val reference (same scorer): k=1 37.01/63.03, k=3 39.90/67.03. This confirms the zero-training smoothing gain carries to the held-out test split.
