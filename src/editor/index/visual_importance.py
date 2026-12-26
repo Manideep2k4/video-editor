@@ -72,10 +72,23 @@ def sample_clip_frames(
     return np.frombuffer(proc.stdout[:n * frame_bytes], dtype=np.uint8).reshape(n, size, size, 3)
 
 
+def _resolve_device(device: str = "auto"):
+    try:
+        import torch
+    except ImportError:
+        return "cpu", False
+    if device == "auto":
+        use_cuda = torch.cuda.is_available()
+    else:
+        use_cuda = device == "cuda" and torch.cuda.is_available()
+    return ("cuda" if use_cuda else "cpu"), use_cuda
+
+
 def load_clip_model(device: str = "auto"):
     """Lazy CLIP model + processor; returns None and warns once if unavailable."""
-    if _model_cache:
-        return _model_cache
+    key = ("clip", device)
+    if key in _model_cache:
+        return _model_cache[key]
     try:
         import torch
         from transformers import CLIPModel, CLIPProcessor
@@ -83,36 +96,63 @@ def load_clip_model(device: str = "auto"):
         _warn(f"missing dependency: {exc}")
         return None
     try:
-        dev = torch.device("cuda" if device in ("auto", "cuda") and torch.cuda.is_available() else "cpu")
-        model = CLIPModel.from_pretrained(MODEL_NAME).to(dev).eval()
+        dev_name, use_cuda = _resolve_device(device)
+        dev = torch.device(dev_name)
+        try:
+            model = CLIPModel.from_pretrained(MODEL_NAME, use_safetensors=True).to(dev).eval()
+        except Exception:
+            model = CLIPModel.from_pretrained(MODEL_NAME).to(dev).eval()
+        if use_cuda:
+            model = model.half()
         processor = CLIPProcessor.from_pretrained(MODEL_NAME)
     except Exception as exc:  # noqa: BLE001 - offline / missing weights
         _warn(f"CLIP model unavailable ({exc})")
         return None
-    _model_cache.update(model=model, processor=processor, torch=torch, device=dev)
-    return _model_cache
+    out = {"model": model, "processor": processor, "torch": torch, "device": dev, "fp16": use_cuda}
+    _model_cache[key] = out
+    return out
 
 
-def embed_frames(frames: np.ndarray, device: str = "auto", batch_size: int = 16) -> np.ndarray | None:
+def embed_frames(frames: "np.ndarray", device: str = "auto", batch_size: int = 16) -> "np.ndarray | None":
     """Return L2-normalized fp16 [T, 512] CLIP image embeddings."""
     loaded = load_clip_model(device)
     if loaded is None:
         return None
     torch, model, proc, dev = loaded["torch"], loaded["model"], loaded["processor"], loaded["device"]
+    use_cuda = bool(loaded.get("fp16"))
     out = []
     with torch.no_grad():
         for i in range(0, len(frames), batch_size):
             batch = proc(images=list(frames[i : i + batch_size]), return_tensors="pt", padding=True)
-            feats = model.get_image_features(**{k: v.to(dev) for k, v in batch.items()})
+            inputs = {k: v.to(dev) for k, v in batch.items()}
+            if use_cuda:
+                with torch.autocast(device_type="cuda", dtype=torch.float16):
+                    feats = model.get_image_features(**inputs)
+            else:
+                feats = model.get_image_features(**inputs)
+            feats = getattr(feats, "pooler_output", feats)  # transformers >=5 returns a BaseModelOutput
             feats = feats / feats.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+            if hasattr(feats, "detach"):
+                feats = feats.detach()
             out.append(feats.cpu().numpy().astype(np.float16))
     return np.concatenate(out, axis=0)
 
 
 def embed_video_to_sidecar(
-    video: str | Path, *, device: str = "auto", clip_s: float = CLIP_S
+    video: str | Path, *, device: str = "auto", clip_s: float = CLIP_S, cache=None, cache_params: dict | None = None
 ) -> Path | None:
     """Extract CLIP clip embeddings and save <video>.clip.npz; None when skipped."""
+    params = {"v": 1, "clip_s": clip_s, "model": MODEL_NAME, "size": FRAME_SIZE, "device": device, **(cache_params or {})}
+    out = sidecar_path(video)
+    if cache is not None:
+        try:
+            h = cache.file_sha256(video)
+            key = cache.make_key(media_hash=h, stage="clip_sidecar", params=params)
+            hit = cache.get(cache.cache_root(), key)
+            if hit and out.exists():
+                return out
+        except Exception:
+            pass
     if load_clip_model(device) is None:
         return None
     frames = sample_clip_frames(video, clip_s=clip_s)
@@ -121,8 +161,14 @@ def embed_video_to_sidecar(
     emb = embed_frames(frames, device=device)
     if emb is None:
         return None
-    out = sidecar_path(video)
     np.savez(out, features=emb)
+    if cache is not None:
+        try:
+            h = cache.file_sha256(video)
+            key = cache.make_key(media_hash=h, stage="clip_sidecar", params=params)
+            cache.put(cache.cache_root(), key, {"sidecar": str(out), "t": int(len(emb))})
+        except Exception:
+            pass
     return out
 
 
@@ -152,6 +198,9 @@ def score_query(embeddings: np.ndarray, query: str, *, device: str = "auto", k: 
     except Exception as exc:  # noqa: BLE001
         _warn(f"text encoding failed: {exc}")
         return None
+    q = getattr(q, "pooler_output", q)  # transformers >=5 returns a BaseModelOutput
+    if hasattr(q, "detach"):
+        q = q.detach()
     q = q.cpu().numpy().astype(np.float32)
     q /= np.linalg.norm(q) + 1e-8
     v = np.asarray(embeddings, dtype=np.float32)

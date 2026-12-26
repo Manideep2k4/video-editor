@@ -57,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         help="groq engine: skip the extra Indic language comparison requests",
     )
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda (cpu if no NVIDIA GPU)")
+    parser.add_argument("--jobs", type=int, default=2, help="max parallel index stages (default: 2; 1 = sequential)")
+    parser.add_argument("--no-cache", action="store_true", help="ignore and do not write the on-disk stage cache")
     parser.add_argument("--vad", action="store_true", help="silences from speech detection")
     parser.add_argument(
         "--audio-classes", nargs="?", const="", default=None, metavar="HEAD_PATH",
@@ -156,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         head_path = args.audio_classes or str(default_head_path())
         print(f"labelling audio content with {head_path} ({device})...", file=sys.stderr)
         classifier = lambda p: classify_audio(p, head_path=head_path, device=device)
+    visual_job = None
     if args.visual_importance:
         from .visual_importance import embed_video_to_sidecar
 
@@ -167,12 +170,32 @@ def main(argv: list[str] | None = None) -> int:
             except ImportError:
                 device = "cpu"
         print(f"embedding visual clips with CLIP ({device})...", file=sys.stderr)
-        embed_video_to_sidecar(args.video, device=device)
+        visual_job = lambda: embed_video_to_sidecar(args.video, device=device, cache=cache_mod, cache_params={"v":1})
+
+    cache_mod = None
+    if not args.no_cache:
+        from . import cache as cache_mod
+    asr_params = {"enabled": bool(transcriber)}
+    if transcriber is not None:
+        if args.asr and args.engine == "groq":
+            asr_params.update({"engine": "groq", "model": "whisper-large-v3", "verify_model": args.verify_model, "chunk_s": locals().get('chunk_s'), "languages": locals().get('languages'), "language": args.language, "compare_indic": args.compare_indic})
+        else:
+            asr_params.update({"engine": "local", "model": args.model, "language": args.language, "device": args.device, "lib": "faster-whisper"})
+    audio_params = {"enabled": bool(classifier), "head_path": str(args.audio_classes or ""), "device": args.device, "encoder": "MIT/ast-finetuned-audioset-10-10-0.4593"}
+    cache_params = {"asr": asr_params, "audio_classes": audio_params}
     print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
-    index = build_index(
-        args.source_id, args.video, transcriber, use_vad=args.vad,
-        audio_classifier=classifier,
-    )
+    # run visual sidecar in parallel with the main index stages when jobs>1
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, int(args.jobs))) as ex:
+        vis_f = ex.submit(visual_job) if visual_job and int(args.jobs) > 1 else None
+        index = build_index(
+            args.source_id, args.video, transcriber, use_vad=args.vad,
+            audio_classifier=classifier, cache=cache_mod, cache_params=cache_params, jobs=args.jobs,
+        )
+        if visual_job and vis_f is None:
+            visual_job()
+        elif vis_f is not None:
+            vis_f.result()
     if supplied is not None:
         from .align_text import align_transcript
 
@@ -201,14 +224,28 @@ def main(argv: list[str] | None = None) -> int:
         from .faces import analyze_faces
 
         print(f"looking for faces with {args.face_detector}...", file=sys.stderr)
-        analysis = analyze_faces(
-            args.video,
-            detector=args.face_detector,
-            model_path=args.face_model,
-            min_confidence=args.face_confidence,
-            fps=args.face_fps,
-            max_gap_s=args.face_gap_s,
-        )
+        face_params = {"v":1,"detector":args.face_detector,"model_path":args.face_model,"min_confidence":args.face_confidence,"fps":args.face_fps,"max_gap_s":args.face_gap_s}
+        analysis = None
+        if cache_mod is not None:
+            h = cache_mod.file_sha256(args.video)
+            fk = cache_mod.make_key(media_hash=h, stage="faces", params=face_params)
+            cached = cache_mod.get(cache_mod.cache_root(), fk)
+            if cached is not None:
+                from .faces import FaceAnalysis
+                analysis = FaceAnalysis(**cached)
+        if analysis is None:
+            analysis = analyze_faces(
+                args.video,
+                detector=args.face_detector,
+                model_path=args.face_model,
+                min_confidence=args.face_confidence,
+                fps=args.face_fps,
+                max_gap_s=args.face_gap_s,
+            )
+            if cache_mod is not None:
+                h = cache_mod.file_sha256(args.video)
+                fk = cache_mod.make_key(media_hash=h, stage="faces", params=face_params)
+                cache_mod.put(cache_mod.cache_root(), fk, analysis.model_dump())
         index.faces = analysis.faces
         index.face_tracks = analysis.face_tracks
         print(

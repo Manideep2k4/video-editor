@@ -32,6 +32,12 @@ audio = [
     "joblib>=1.3",
     "numpy>=1.24",
 ]
+gpu = [
+    # Optional: CUDA runtime libs for faster-whisper CTranslate2 on Windows/Linux.
+    # Install in a venv that already has torch CUDA; harmless if unused.
+    "nvidia-cublas-cu12; platform_system != 'Darwin'",
+    "nvidia-cudnn-cu12; platform_system != 'Darwin'",
+]
 workers = [
     "celery[redis]>=5.3",
 ]

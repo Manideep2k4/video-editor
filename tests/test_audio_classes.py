@@ -106,7 +106,7 @@ def test_cli_audio_classes_flag_wires_classifier(tmp_path, monkeypatch):
     monkeypatch.setattr(ac, "classify_audio", lambda path, head_path=None, device="cpu": fake(path))
     seen = {}
 
-    def fake_build(source_id, path, transcriber, *, use_vad=False, audio_classifier=None):
+    def fake_build(source_id, path, transcriber, *, use_vad=False, audio_classifier=None, **kwargs):
         seen["audio_classifier"] = audio_classifier
         return MediaIndex(source_id=source_id, duration_s=1.0)
 

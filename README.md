@@ -66,4 +66,6 @@ Evals are offline: generated ffmpeg fixtures, no network, no paid API, no VLM.
 
 Free/local providers only. Haar is the default face detector; MediaPipe needs a local `.tflite` and no runtime download. Crops use a median tracked position per clip, not a moving path. The API store is in memory; there is no database, UI or job queue yet.
 
+Indexing caches stage outputs under `.cache/editor/` (git-ignored), keyed by file hash + stage params/model; use `--no-cache` to bypass. `--jobs N` (default 2) runs independent stages concurrently. Audio-class and CLIP stages use CUDA fp16 when available; faster-whisper falls back to CPU int8 when CUDA libs are missing (prints one warning). Optional extra `pip install -e ".[gpu]"` installs `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` for CTranslate2 CUDA.
+
 Times are seconds in source time; ranges are half-open `[start, end)`.

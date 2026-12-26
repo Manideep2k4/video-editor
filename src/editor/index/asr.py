@@ -98,6 +98,7 @@ class FasterWhisperTranscriber:
             gpu_problem = any(k in str(exc).lower() for k in ("cublas", "cudnn", "cuda"))
             if self.device != "auto" or not gpu_problem or self._model_injected:
                 raise
+            print(f"ASR: CUDA unavailable ({exc}); falling back to CPU int8. Install `pip install -e .[gpu]` for CTranslate2 CUDA libs.")
             log.warning("GPU unavailable (%s); retrying on CPU", exc)
             self.device, self.compute_type, self._model = "cpu", "int8", None
             words = self._run(path)

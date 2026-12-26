@@ -144,6 +144,21 @@ def subtract_spans(base: list[Span], cut: list[Span]) -> list[Span]:
     return out
 
 
+def _audio_classes_from_items(items, duration: float) -> list[AudioClass]:
+    parsed: list[AudioClass] = []
+    for item in items or []:
+        if isinstance(item, dict):
+            s, e, lab = item["start"], item["end"], item["label"]
+            conf = float(item.get("conf", 0.0))
+        else:
+            s, e, lab = item
+            conf = 0.0
+        s, e = max(0.0, float(s)), min(duration, float(e))
+        if e > s:
+            parsed.append(AudioClass(s=s, e=e, label=str(lab), conf=conf))
+    return sorted(parsed, key=lambda c: (c.s, c.e))
+
+
 def build_index(
     source_id: str,
     path: str,
@@ -151,39 +166,92 @@ def build_index(
     *,
     use_vad: bool = False,
     audio_classifier=None,
+    cache=None,
+    cache_params: dict | None = None,
+    jobs: int = 1,
 ) -> MediaIndex:
+    """Build a MediaIndex. Optional `cache` (editor.index.cache module-like) stores stage outputs."""
+    from concurrent.futures import ThreadPoolExecutor
+
     duration = probe_duration(path)
-    words = clean_words(transcriber.transcribe(path)) if transcriber else []
+    media_hash = None
+    cp = dict(cache_params or {})
 
-    if use_vad:
-        from .silence import intersect_spans
-        from .vad import detect_silences_vad
+    def _get(stage, params):
+        nonlocal media_hash
+        if cache is None:
+            return None
+        if media_hash is None:
+            media_hash = cache.file_sha256(path)
+        return cache.get(cache.cache_root(), cache.make_key(media_hash=media_hash, stage=stage, params=params))
 
-        # Dead air = no speech AND low energy. VAD alone calls singing, laughter and
-        # music "silence", which made a party video lose 95% of its length.
-        silences = intersect_spans(
-            detect_silences_vad(path, duration), detect_silences(path, duration, noise_db=-30.0)
-        )
-    else:
-        silences = detect_silences(path, duration)
+    def _put(stage, params, value):
+        nonlocal media_hash
+        if cache is None:
+            return
+        if media_hash is None:
+            media_hash = cache.file_sha256(path)
+        cache.put(cache.cache_root(), cache.make_key(media_hash=media_hash, stage=stage, params=params), value)
 
-    audio_classes: list[AudioClass] = []
-    if audio_classifier is not None:
-        parsed: list[AudioClass] = []
-        for item in audio_classifier(path):
+    def run_asr():
+        params = {"v": 1, "duration": duration, **cp.get("asr", {"enabled": bool(transcriber)})}
+        cached = _get("asr", params)
+        if cached is not None:
+            return [Word(**w) for w in cached]
+        words_out = clean_words(transcriber.transcribe(path)) if transcriber else []
+        _put("asr", params, [w.model_dump() for w in words_out])
+        return words_out
+
+    def run_silences():
+        params = {"v": 1, "duration": duration, "use_vad": use_vad, "noise_db": -30.0 if use_vad else -35.0, "min_s": 0.4}
+        cached = _get("silences", params)
+        if cached is not None:
+            return [Span(**s) for s in cached]
+        if use_vad:
+            from .silence import intersect_spans
+            from .vad import detect_silences_vad
+            sil = intersect_spans(
+                detect_silences_vad(path, duration), detect_silences(path, duration, noise_db=-30.0)
+            )
+        else:
+            sil = detect_silences(path, duration)
+        _put("silences", params, [s.model_dump() for s in sil])
+        return sil
+
+    def run_audio():
+        params = {"v": 1, "duration": duration, **cp.get("audio_classes", {"enabled": bool(audio_classifier)})}
+        cached = _get("audio_classes", params)
+        if cached is not None:
+            return cached
+        items = audio_classifier(path) if audio_classifier is not None else []
+        # normalize to dicts for cache stability
+        norm = []
+        for item in items:
             if isinstance(item, dict):
-                s, e, lab = item["start"], item["end"], item["label"]
-                conf = float(item.get("conf", 0.0))
+                norm.append({"start": float(item["start"]), "end": float(item["end"]), "label": str(item["label"]), "conf": float(item.get("conf", 0.0))})
             else:
                 s, e, lab = item
-                conf = 0.0
-            s, e = max(0.0, float(s)), min(duration, float(e))
-            if e > s:
-                parsed.append(AudioClass(s=s, e=e, label=str(lab), conf=conf))
-        audio_classes = sorted(parsed, key=lambda c: (c.s, c.e))
-        music = [c for c in audio_classes if c.label == "music"]
-        if music:
-            silences = subtract_spans(silences, music)
+                norm.append({"start": float(s), "end": float(e), "label": str(lab), "conf": 0.0})
+        _put("audio_classes", params, norm)
+        return norm
+
+    want_audio = audio_classifier is not None
+    max_workers = max(1, int(jobs or 1))
+    # ASR and silence/VAD are independent; audio classes also independent.
+    tasks = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        tasks["asr"] = ex.submit(run_asr)
+        tasks["sil"] = ex.submit(run_silences)
+        if want_audio:
+            tasks["audio"] = ex.submit(run_audio)
+        words = tasks["asr"].result()
+        silences = tasks["sil"].result()
+        audio_items = tasks["audio"].result() if want_audio else []
+
+    audio_classes = _audio_classes_from_items(audio_items, duration)
+    music = [c for c in audio_classes if c.label == "music"]
+    if music:
+        silences = subtract_spans(silences, music)
 
     words, clamped, trimmed = tidy_word_times(words, silences)
     if clamped or trimmed:
