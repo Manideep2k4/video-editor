@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent.parent / "src"))
 
 from editor.index import asr_groq as ag  # noqa: E402
+from editor.llm.dotenv import load_dotenv  # noqa: E402
 
 MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
 CONDITIONS = ("auto", "allowlist", "forced")
@@ -108,6 +109,7 @@ def _transcribe(transport: CachedTransport, data: bytes, model: str, condition: 
 
 
 def _api_key() -> str:
+    load_dotenv()  # same loader the editor CLI uses; never read .env directly
     return (os.environ.get("GROQ_API_KEY") or os.environ.get("EDITOR_LLM_API_KEY") or "").strip()
 
 
