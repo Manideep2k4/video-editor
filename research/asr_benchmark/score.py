@@ -1,10 +1,10 @@
 ## WHY: Turn cached Groq transcripts into comparable accuracy numbers
-## WHAT: Normalises text, computes WER/CER and language-ID accuracy, writes markdown + JSON
-## RAISES: SystemExit if no reference or run data is present
-## CHANGE HERE: Normalisation, metrics and table layout
+## WHAT: Normalises text, computes WER/CER, LID accuracy and a paired-table over complete clips
+## RAISES: SystemExit if no reference data is present
+## CHANGE HERE: Normalisation, reference field, paired-cell criteria and table layout
 """Score research/asr_benchmark/data/runs.jsonl against references.jsonl.
 
-    python research/asr_benchmark/score.py
+    python research/asr_benchmark/score.py --reference raw
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parent
 MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
 CONDITIONS = ("auto", "allowlist", "forced")
 LANGS = ("te", "hi", "en")
+PAIRED_MODEL = "whisper-large-v3"
+PAIRED_CONDITIONS = CONDITIONS
+REFERENCE_FIELDS = {"raw": "raw_transcription", "normalised": "transcription"}
 
 
 def normalise(text: str) -> str:
@@ -32,13 +35,11 @@ def normalise(text: str) -> str:
         cat = unicodedata.category(ch)
         if cat[0] in ("L", "N") or ch.isspace():
             keep.append(ch)
-        # combining marks (Mc/Mn) stay attached to their letter
         elif cat in ("Mn", "Mc", "Me"):
             keep.append(ch)
         else:
             keep.append(" ")  # punctuation splits words instead of fusing them
-    out = "".join(keep)
-    return " ".join(out.split())
+    return " ".join("".join(keep).split())
 
 
 def _wer_cer(refs: list[str], hyps: list[str]) -> tuple[float | None, float | None]:
@@ -47,14 +48,23 @@ def _wer_cer(refs: list[str], hyps: list[str]) -> tuple[float | None, float | No
     return jiwer.wer(refs, hyps) * 100.0, jiwer.cer(refs, hyps) * 100.0
 
 
+def _fmt(value: float | None) -> str:
+    return f"{value:.2f}" if value is not None else "-"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "results"))
+    ap.add_argument(
+        "--reference", choices=list(REFERENCE_FIELDS), default="raw",
+        help="FLEURS reference field (default: raw, matching Whisper's raw output before normalisation)",
+    )
     args = ap.parse_args(argv)
 
     data, out = Path(args.data), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    ref_field = REFERENCE_FIELDS[args.reference]
     refs = {r["id"]: r for r in (json.loads(l) for l in (data / "references.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())}
     runs = [json.loads(l) for l in (data / "runs.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()] if (data / "runs.jsonl").is_file() else []
     if not refs:
@@ -65,48 +75,67 @@ def main(argv: list[str] | None = None) -> int:
 
     # cells[model][condition][lang] = list of (ref_norm, hyp_norm, detected, used)
     cells: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    by_clip: dict = defaultdict(dict)
     for r in runs:
         ref = refs.get(r["id"])
         if ref is None:
             continue
-        cells[r["model"]][r["condition"]][r["lang"]].append((
-            normalise(ref["transcription"]),
+        row = (
+            normalise(ref.get(ref_field, "")),
             normalise(r.get("text", "")),
             r.get("detected_language"),
             r.get("used_language"),
-        ))
+        )
+        cells[r["model"]][r["condition"]][r["lang"]].append(row)
+        by_clip[r["id"]][(r["model"], r["condition"])] = (r["lang"], row)
 
-    table = []
-    summary = {"cells": {}, "language_id": {}, "confusion": {}}
+    # Paired set: clips with every large-v3 condition done.
+    complete = {
+        cid: langs_conds for cid, langs_conds in by_clip.items()
+        if all((PAIRED_MODEL, c) in langs_conds for c in PAIRED_CONDITIONS)
+    }
+    complete_counts = Counter(langs_conds[(PAIRED_MODEL, "auto")][0] for langs_conds in complete.values())
+
+    paired = []
+    for lang in LANGS:
+        for condition in PAIRED_CONDITIONS:
+            rows = [
+                langs_conds[(PAIRED_MODEL, condition)][1]
+                for langs_conds in complete.values()
+                if langs_conds[(PAIRED_MODEL, "auto")][0] == lang
+            ]
+            wer, cer = _wer_cer([x[0] for x in rows], [x[1] for x in rows])
+            lid = None if condition == "forced" or not rows else 100.0 * sum(
+                1 for x in rows
+                if (x[2] if condition == "auto" else x[3]) == lang
+            ) / len(rows)
+            paired.append({
+                "model": PAIRED_MODEL, "condition": condition, "lang": lang,
+                "n": len(rows), "wer": wer, "cer": cer, "lid_accuracy": lid,
+            })
+
+    all_table = []
+    summary: dict = {"reference": args.reference, "reference_field": ref_field, "cells": {}, "paired": paired, "complete_clips": dict(complete_counts), "language_id": {}, "confusion": {}}
     for model in MODELS:
         for condition in CONDITIONS:
             for lang in LANGS:
                 rows = cells[model][condition].get(lang, [])
                 wer, cer = _wer_cer([x[0] for x in rows], [x[1] for x in rows])
-                key = f"{model}|{condition}|{lang}"
-                entry = {"n": len(rows), "wer": wer, "cer": cer}
-                summary["cells"][key] = entry
-                table.append({
-                    "model": model, "condition": condition, "lang": lang,
-                    "n": len(rows), "wer": wer, "cer": cer,
-                })
+                summary["cells"][f"{model}|{condition}|{lang}"] = {"n": len(rows), "wer": wer, "cer": cer}
+                all_table.append({"model": model, "condition": condition, "lang": lang, "n": len(rows), "wer": wer, "cer": cer})
             all_rows = [x for lang in LANGS for x in cells[model][condition].get(lang, [])]
             wer, cer = _wer_cer([x[0] for x in all_rows], [x[1] for x in all_rows])
             summary["cells"][f"{model}|{condition}|ALL"] = {"n": len(all_rows), "wer": wer, "cer": cer}
-            table.append({
-                "model": model, "condition": condition, "lang": "ALL",
-                "n": len(all_rows), "wer": wer, "cer": cer,
-            })
+            all_table.append({"model": model, "condition": condition, "lang": "ALL", "n": len(all_rows), "wer": wer, "cer": cer})
 
-    # Language-ID accuracy for auto (detected) and allowlist (used)
+    # Language-ID accuracy for auto (detected) and allowlist (used) over all runs.
     confusion: dict = defaultdict(Counter)
     for condition in ("auto", "allowlist"):
         correct = total = 0
         for model in MODELS:
             for lang in LANGS:
                 for _ref, _hyp, detected, used in cells[model][condition].get(lang, []):
-                    pred = detected if condition == "auto" else used
-                    pred = pred or "unknown"
+                    pred = (detected if condition == "auto" else used) or "unknown"
                     correct += int(pred == lang)
                     total += 1
                     if pred != lang:
@@ -118,19 +147,36 @@ def main(argv: list[str] | None = None) -> int:
     summary["confusion"] = {k: dict(v) for k, v in confusion.items()}
 
     lines = [
-        "# FLEURS ASR accuracy (Groq Whisper)",
+        f"# FLEURS ASR accuracy (Groq Whisper) - reference={args.reference} ({ref_field})",
+        "",
+        "## Paired table (complete clips with all large-v3 conditions)",
+        "",
+        f"Complete clips per language: " + ", ".join(f"{lang}: {complete_counts.get(lang, 0)}" for lang in LANGS)
+        + f" (total {len(complete)})",
+        "",
+        "| Language | Condition | n | WER % | CER % | LID accuracy % |",
+        "|---|---|---:|---:|---:|---:|",
+    ]
+    for row in paired:
+        lines.append(
+            f"| {row['lang']} | {row['condition']} | {row['n']} | "
+            f"{_fmt(row['wer'])} | {_fmt(row['cer'])} | {_fmt(row['lid_accuracy'])} |"
+        )
+    lines += [
+        "",
+        "## All collected cells",
         "",
         "| Model | Condition | Language | n | WER % | CER % |",
         "|---|---|---|---:|---:|---:|",
     ]
-    for row in table:
-        wer = f"{row['wer']:.2f}" if row["wer"] is not None else "-"
-        cer = f"{row['cer']:.2f}" if row["cer"] is not None else "-"
-        lines.append(f"| {row['model']} | {row['condition']} | {row['lang']} | {row['n']} | {wer} | {cer} |")
-    lines += ["", "## Language-ID accuracy", ""]
+    for row in all_table:
+        lines.append(
+            f"| {row['model']} | {row['condition']} | {row['lang']} | {row['n']} | "
+            f"{_fmt(row['wer'])} | {_fmt(row['cer'])} |"
+        )
+    lines += ["", "## Language-ID accuracy (all collected cells)", ""]
     for cond, d in summary["language_id"].items():
-        acc = f"{d['accuracy']:.2f}%" if d["accuracy"] is not None else "-"
-        lines.append(f"- {cond}: {acc} ({d['correct']}/{d['total']})")
+        lines.append(f"- {cond}: {_fmt(d['accuracy'])}% ({d['correct']}/{d['total']})")
     lines += ["", "## Misdetection confusion (true -> predicted)", ""]
     for cond, c in summary["confusion"].items():
         lines.append(f"- {cond}: " + (", ".join(f"{k}: {v}" for k, v in sorted(c.items())) or "none"))
@@ -138,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
 
     (out / "table.md").write_text("\n".join(lines), encoding="utf-8")
     (out / "results.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
-    (out / "table.json").write_text(json.dumps(table, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "table.json").write_text(json.dumps({"paired": paired, "all": all_table}, indent=2, ensure_ascii=False), encoding="utf-8")
     print("\n".join(lines))
     return 0
 

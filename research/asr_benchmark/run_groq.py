@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--conditions", nargs="+", default=list(CONDITIONS))
     ap.add_argument("--max-429", type=int, default=6)
     ap.add_argument("--pause", type=float, default=0.2, help="short pause between requests")
+    ap.add_argument("--seed", type=int, default=0, help="fixed shuffle seed for balanced clip order")
     args = ap.parse_args(argv)
 
     data = Path(args.data)
@@ -151,14 +152,14 @@ def main(argv: list[str] | None = None) -> int:
     pause = max(0.0, args.pause)
     finished = 0
     stopped = False
+    ordered = list(refs)
+    random.Random(args.seed).shuffle(ordered)  # balanced te/hi/en at any stopping point
     with out_path.open("a", encoding="utf-8") as f:
-        for model in args.models:
-            for condition in args.conditions:
-                lang_counts = {c: 0 for c in ("te", "hi", "en")}
-                for ref in refs:
+        for n, ref in enumerate(ordered, 1):
+            for model in args.models:
+                for condition in args.conditions:
                     cell = f"{ref['id']}|{model}|{condition}"
                     if cell in done:
-                        lang_counts[ref["lang"]] = lang_counts.get(ref["lang"], 0) + 1
                         continue
                     if base.rate_limited:
                         stopped = True
@@ -186,15 +187,15 @@ def main(argv: list[str] | None = None) -> int:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     f.flush()
                     done.add(cell)
-                    lang_counts[ref["lang"]] = lang_counts.get(ref["lang"], 0) + 1
                     finished += 1
                     if pause:
                         time.sleep(pause + random.uniform(0, pause * 0.5))
-                print(f"{model} {condition}: {lang_counts}")
                 if stopped:
                     break
             if stopped:
                 break
+            if n % 10 == 0 or n == len(ordered):
+                print(f"clip {n}/{len(ordered)}: {ref['lang']} {ref['id']} (new cells: {finished})", file=sys.stderr)
     if stopped:
         print("Stopped cleanly due to Groq rate limits; rerun the same command to resume from runs.jsonl.", file=sys.stderr)
     print(f"finished {finished} new transcriptions (total cached rows: {len(done)})")

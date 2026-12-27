@@ -14,3 +14,5 @@ data/
 evals/report.json
 evals/fixtures/*.srt
 .cache/
+/*.index.json
+/*.srt
