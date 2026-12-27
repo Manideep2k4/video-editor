@@ -16,3 +16,9 @@ evals/fixtures/*.srt
 .cache/
 /*.index.json
 /*.srt
+.venv*/
+research/*/data/
+research/*/results/
+*.index.json
+*.srt
+*.npz
