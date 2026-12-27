@@ -1,0 +1,2 @@
+gradio>=4.44.0
+editor @ git+https://github.com/Manideep2k4/video-editor@37ea6272f9bc564b77fc9b0c24d544d11bd3352d
