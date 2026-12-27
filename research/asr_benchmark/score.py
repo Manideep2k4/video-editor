@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -18,6 +19,8 @@ from pathlib import Path
 import jiwer
 
 ROOT = Path(__file__).resolve().parent
+MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
+CONDITIONS = ("auto", "allowlist", "forced")
 LANGS = ("te", "hi", "en")
 
 
@@ -28,10 +31,12 @@ def normalise(text: str) -> str:
     for ch in text:
         cat = unicodedata.category(ch)
         if cat[0] in ("L", "N") or ch.isspace():
-            keep.append(" ")
+            keep.append(ch)
         # combining marks (Mc/Mn) stay attached to their letter
         elif cat in ("Mn", "Mc", "Me"):
             keep.append(ch)
+        else:
+            keep.append(" ")  # punctuation splits words instead of fusing them
     out = "".join(keep)
     return " ".join(out.split())
 
@@ -52,9 +57,11 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     refs = {r["id"]: r for r in (json.loads(l) for l in (data / "references.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())}
     runs = [json.loads(l) for l in (data / "runs.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()] if (data / "runs.jsonl").is_file() else []
-    if not refs or not runs:
-        print("no references or runs to score", file=sys.stderr)
+    if not refs:
+        print("no references to score; run fetch_fleurs.py first", file=sys.stderr)
         return 1
+    if not runs:
+        print("warning: no runs.jsonl yet; emitting empty cells", file=sys.stderr)
 
     # cells[model][condition][lang] = list of (ref_norm, hyp_norm, detected, used)
     cells: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
@@ -71,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
 
     table = []
     summary = {"cells": {}, "language_id": {}, "confusion": {}}
-    for model in sorted(cells):
-        for condition in ("auto", "allowlist", "forced"):
+    for model in MODELS:
+        for condition in CONDITIONS:
             for lang in LANGS:
                 rows = cells[model][condition].get(lang, [])
                 wer, cer = _wer_cer([x[0] for x in rows], [x[1] for x in rows])
@@ -93,9 +100,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # Language-ID accuracy for auto (detected) and allowlist (used)
     confusion: dict = defaultdict(Counter)
-    for condition, field in (("auto", "detected_language"), ("allowlist", "used_language")):
+    for condition in ("auto", "allowlist"):
         correct = total = 0
-        for model in sorted(cells):
+        for model in MODELS:
             for lang in LANGS:
                 for _ref, _hyp, detected, used in cells[model][condition].get(lang, []):
                     pred = detected if condition == "auto" else used
