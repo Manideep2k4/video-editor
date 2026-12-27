@@ -1,0 +1,203 @@
+## WHY: Measure Groq Whisper accuracy under auto, allowlist and forced-language conditions
+## WHAT: Transcribe FLEURS wavs with two models, cache every HTTP response, resume from JSONL
+## RAISES: exits cleanly with a message when rate limits end the run or no key is set
+## CHANGE HERE: Conditions, retry/backoff policy and cache layout
+"""Transcribe the FLEURS set with Groq under three language conditions.
+
+    python research/asr_benchmark/run_groq.py
+
+Needs GROQ_API_KEY (or EDITOR_LLM_API_KEY) in the environment. Never reads .env.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent.parent / "src"))
+
+from editor.index import asr_groq as ag  # noqa: E402
+
+MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
+CONDITIONS = ("auto", "allowlist", "forced")
+ALLOWED = ["te", "hi", "en"]
+
+
+def _key_str(*parts: str) -> str:
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+
+class CachedTransport:
+    """Caches every successful HTTP response; backs off on 429 with Retry-After."""
+
+    def __init__(self, cache_dir: Path, max_429: int = 6, sleep=time.sleep):
+        self.cache_dir = cache_dir
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.max_429 = max_429
+        self.sleep = sleep
+        self.rate_limited = False
+
+    def __call__(self, url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, dict, str]:
+        digest = _key_str(url, body.decode("utf-8", "replace"))
+        path = self.cache_dir / f"{digest}.json"
+        if path.exists():
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            return cached["status"], cached.get("headers", {}), cached["text"]
+        for attempt in range(self.max_429 + 1):
+            status, resp_headers, text = ag._post(url, headers, body, timeout)
+            if status == 429:
+                try:
+                    wait = float({k.lower(): v for k, v in resp_headers.items()}["retry-after"])
+                except (KeyError, ValueError):
+                    wait = 2.0 ** attempt
+                wait = min(max(wait, 2.0), 30.0)
+                print(f"429 rate limited (attempt {attempt + 1}/{self.max_429 + 1}); sleeping {wait:.1f}s", file=sys.stderr)
+                self.sleep(wait)
+                continue
+            if status == 200:
+                path.write_text(
+                    json.dumps({"status": status, "headers": resp_headers, "text": text}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+            return status, resp_headers, text
+        self.rate_limited = True
+        return 429, {}, "rate limited"
+
+
+def _flac_bytes(wav: str) -> bytes:
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "chunk.flac"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", wav,
+             "-vn", "-ac", "1", "-ar", "16000", "-c:a", "flac", str(out)],
+            check=True,
+        )
+        return out.read_bytes()
+
+
+def _transcribe(transport: CachedTransport, data: bytes, model: str, condition: str, lang: str):
+    """Return (text, detected_language, used_language). Reuses editor's Groq path."""
+    tr = ag.GroqTranscriber(
+        api_key="unused-in-transport",  # transport injects the real Authorization header
+        model=model,
+        language=lang if condition == "forced" else None,
+        allowed_languages=ALLOWED if condition == "allowlist" else None,
+        compare_indic=False,
+        max_attempts=1,
+        transport=transport,
+    )
+    if condition in ("auto", "forced"):
+        payload, words = tr._request_payload(data)
+        detected = ag._detected_language(payload)
+        used = lang if condition == "forced" else detected
+        text = payload.get("text") or " ".join(w.w for w in words)
+        return str(text), detected, used
+    # allowlist: exact script-family/retry logic from `python -m editor.index --engine groq`
+    payload, words, used, detected, _corrected, _probs = tr._transcribe_chunk(data, 1, 0.0, 0.0)
+    text = payload.get("text") or " ".join(w.w for w in words)
+    return str(text), detected, used
+
+
+def _api_key() -> str:
+    return (os.environ.get("GROQ_API_KEY") or os.environ.get("EDITOR_LLM_API_KEY") or "").strip()
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--data", default=str(ROOT / "data"))
+    ap.add_argument("--models", nargs="+", default=list(MODELS))
+    ap.add_argument("--conditions", nargs="+", default=list(CONDITIONS))
+    ap.add_argument("--max-429", type=int, default=6)
+    ap.add_argument("--pause", type=float, default=0.2, help="short pause between requests")
+    args = ap.parse_args(argv)
+
+    data = Path(args.data)
+    refs_path = data / "references.jsonl"
+    if not refs_path.is_file():
+        print(f"missing {refs_path}; run fetch_fleurs.py first", file=sys.stderr)
+        return 1
+    key = _api_key()
+    if not key:
+        print("GROQ_API_KEY (or EDITOR_LLM_API_KEY) is not set in the environment; not running Groq.", file=sys.stderr)
+        return 2
+    refs = [json.loads(line) for line in refs_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    out_path = data / "runs.jsonl"
+    done: set[str] = set()
+    if out_path.is_file():
+        for line in out_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                done.add(f"{rec['id']}|{rec['model']}|{rec['condition']}")
+
+    # build transport with real key injected without logging it
+    base = CachedTransport(data / "cache", max_429=args.max_429)
+
+    def auth_transport(url: str, headers: dict, body: bytes, timeout: float):
+        headers = dict(headers)
+        headers["Authorization"] = f"Bearer {key}"
+        return base(url, headers, body, timeout)
+
+    pause = max(0.0, args.pause)
+    finished = 0
+    stopped = False
+    with out_path.open("a", encoding="utf-8") as f:
+        for model in args.models:
+            for condition in args.conditions:
+                lang_counts = {c: 0 for c in ("te", "hi", "en")}
+                for ref in refs:
+                    cell = f"{ref['id']}|{model}|{condition}"
+                    if cell in done:
+                        lang_counts[ref["lang"]] = lang_counts.get(ref["lang"], 0) + 1
+                        continue
+                    if base.rate_limited:
+                        stopped = True
+                        break
+                    data_bytes = _flac_bytes(ref["wav"])
+                    try:
+                        text, detected, used = _transcribe(
+                            auth_transport, data_bytes, model, condition, ref["lang"]
+                        )
+                    except Exception as exc:
+                        msg = str(exc).replace(key, "[redacted]")
+                        print(f"failed {cell}: {msg[:200]}", file=sys.stderr)
+                        if "429" in msg or "rate limited" in msg.lower():
+                            stopped = True
+                            break
+                        continue
+                    if base.rate_limited:
+                        stopped = True
+                        break
+                    rec = {
+                        "id": ref["id"], "lang": ref["lang"], "model": model,
+                        "condition": condition, "text": text,
+                        "detected_language": detected, "used_language": used,
+                    }
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    f.flush()
+                    done.add(cell)
+                    lang_counts[ref["lang"]] = lang_counts.get(ref["lang"], 0) + 1
+                    finished += 1
+                    if pause:
+                        time.sleep(pause + random.uniform(0, pause * 0.5))
+                print(f"{model} {condition}: {lang_counts}")
+                if stopped:
+                    break
+            if stopped:
+                break
+    if stopped:
+        print("Stopped cleanly due to Groq rate limits; rerun the same command to resume from runs.jsonl.", file=sys.stderr)
+    print(f"finished {finished} new transcriptions (total cached rows: {len(done)})")
+    return 0 if not stopped else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
