@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Intent-driven video editor</title>
+  <meta name="description" content="A local-first video editor that turns plain-language instructions in Hindi, Telugu and English into cuts, captions and colour grades you approve step by step.">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f5f6fa;
+      --text: #1b1f2a;
+      --muted: #4c5568;
+      --border: #d8dce6;
+      --accent: #4338ca;
+      --accent-contrast: #ffffff;
+      --status-bg: #eef2ff;
+      --status-border: #6366f1;
+      --code-bg: #eceef5;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #11141c;
+        --surface: #1a1f2b;
+        --text: #e8ebf2;
+        --muted: #b3bbcc;
+        --border: #313949;
+        --accent: #818cf8;
+        --accent-contrast: #11141c;
+        --status-bg: #1e2440;
+        --status-border: #818cf8;
+        --code-bg: #252b3b;
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 40px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, "Noto Sans Telugu", "Noto Sans Devanagari", sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      overflow-wrap: break-word;
+    }
+
+    main, footer {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      font-size: 1.85rem;
+      line-height: 1.25;
+      margin: 0 0 12px;
+    }
+
+    h2 {
+      font-size: 1.25rem;
+      margin: 0 0 10px;
+    }
+
+    p, ul, figure {
+      margin: 0 0 16px;
+    }
+
+    ul {
+      padding-left: 1.25rem;
+    }
+
+    li + li {
+      margin-top: 6px;
+    }
+
+    section {
+      margin-top: 28px;
+    }
+
+    code {
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.92em;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    .lead {
+      font-size: 1.08rem;
+      color: var(--muted);
+      margin-bottom: 20px;
+    }
+
+    .status-box {
+      background: var(--status-bg);
+      border: 1px solid var(--status-border);
+      border-left-width: 5px;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 20px;
+    }
+
+    .status-box p {
+      margin: 0;
+      font-weight: 600;
+    }
+
+    .button {
+      display: inline-block;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      font-weight: 600;
+      text-decoration: none;
+      padding: 11px 20px;
+      border-radius: 8px;
+    }
+
+    .button:visited {
+      color: var(--accent-contrast);
+    }
+
+    figure {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    video {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      background: #000000;
+      border-radius: 4px;
+    }
+
+    figcaption {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    table {
+      width: 100%;
+      min-width: 560px;
+      border-collapse: collapse;
+      font-size: 0.95rem;
+    }
+
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--surface);
+      font-weight: 700;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    footer {
+      margin-top: 36px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Edit video by saying what you want</h1>
+    <p class="lead">A local-first video editor that turns a plain-language instruction into cuts, captions and colour grades, where you approve every step, built for creators who mix Hindi, Telugu and English.</p>
+
+    <div class="status-box" role="note">
+      <p>Research prototype. Runs on your own computer. No hosted app yet, nothing here uploads your footage.</p>
+    </div>
+
+    <p><a class="button" href="https://github.com/Manideep2k4/video-editor">View the project on GitHub</a></p>
+
+    <section aria-labelledby="demo-heading">
+      <h2 id="demo-heading">Demo</h2>
+      <figure>
+        <video controls preload="metadata" playsinline src="demo.mp4"></video>
+        <figcaption>Instruction used: 'cut the pauses and add captions'. My own footage.</figcaption>
+      </figure>
+    </section>
+
+    <section aria-labelledby="how-heading">
+      <h2 id="how-heading">How it works</h2>
+      <ul>
+        <li>A JSON edit decision list (EDL) is the single source of truth for every edit.</li>
+        <li>Small typed tools each return a validated change to that plan, never an unverified edit.</li>
+        <li>The LLM only plans and never touches video, with a rule-based fallback planner when no LLM is available.</li>
+        <li>You see a checklist of planned steps with seconds saved per step that you tick to approve.</li>
+        <li>One ffmpeg render builds the final video with burned-in captions.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="measured-heading">
+      <h2 id="measured-heading">What has been measured</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Component</th>
+              <th scope="col">Result</th>
+              <th scope="col">Caveat</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Music guard for the silence cutter</td>
+              <td>Music wrongly deleted: plain silence rule 0.003 s, zero-shot audio classifier 5.06 s, trained-head guard 0.13 s. Window macro F1: 0.175 silence rule, 0.955 zero-shot, 0.976 with trained head.</td>
+              <td>135 synthetic 3 s windows (8 seeded clips built from 6 songs, LibriSpeech speech and generated noise), not real creator audio.</td>
+            </tr>
+            <tr>
+              <td>Highlight scoring</td>
+              <td>Smoothed CLIP text-to-frame similarity: mAP 39.42, HIT@1 65.56 on QVHighlights test split, vs 36.68 / 61.28 unsmoothed.</td>
+              <td>Smoothing chosen on validation, confirmed once on test without tuning; trained models did not beat this free baseline so none is shipped; QVHighlights is non-commercial research data.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="progress-heading">
+      <h2 id="progress-heading">In progress</h2>
+      <ul>
+        <li>Hindi/Telugu transcription accuracy benchmark against Indian-language models, with numbers published only after scoring is verified.</li>
+        <li>Per-segment language detection and routing so each stretch of speech is sent to a suitable transcription model.</li>
+        <li>Hindi+Telugu+English mixed speech has no public benchmark, so our own test clips are being collected.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="limits-heading">
+      <h2 id="limits-heading">Limits</h2>
+      <ul>
+        <li>A low-resolution source gives a low-resolution 9:16 reel.</li>
+        <li>Transcription uses a hosted Whisper service and needs the user's own API key and internet connection.</li>
+        <li>The QVHighlights licence allows non-commercial research only.</li>
+        <li>Tested on a handful of clips on one machine.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Built by Manideep &middot; <a href="https://github.com/Manideep2k4/video-editor">Source on GitHub</a></p>
+  </footer>
+</body>
+</html>
