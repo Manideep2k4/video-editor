@@ -237,6 +237,11 @@
               <td>Smoothed CLIP text-to-frame similarity: mAP 39.42, HIT@1 65.56 on QVHighlights test split, vs 36.68 / 61.28 unsmoothed.</td>
               <td>Smoothing chosen on validation, confirmed once on test without tuning; trained models did not beat this free baseline so none is shipped; QVHighlights is non-commercial research data.</td>
             </tr>
+            <tr>
+              <td>Quiet-music guard</td>
+              <td>Music deleted (silence cutter alone vs with guard): 29.095 s vs 0.000 s total. Per clip: 9.700 vs 0.000 s, 9.695 vs 0.000 s, 9.700 vs 0.000 s.</td>
+              <td>3 clips, 10-20 s attenuated to -40 dB synthetically; guard uses the classifier's own music labels (scored as deletion overlapping 10-20 s), not real creator audio.</td>
+            </tr>
           </tbody>
         </table>
       </div>

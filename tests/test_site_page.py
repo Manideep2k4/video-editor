@@ -181,8 +181,9 @@ def test_sections_order_and_content() -> None:
     assert inspector.li_counts["limits-heading"] == 4
 
     assert inspector.header_cells == ["Component", "Result", "Caveat"]
-    assert inspector.tbody_row_count == 2
+    assert inspector.tbody_row_count == 3
 
-    # Measured numbers verified against README.md and research/highlight_model/README.md
-    for number in ("0.955", "0.976", "5.06", "0.13", "0.003", "39.42", "65.56", "36.68", "61.28", "135"):
+    # Measured numbers verified against README.md, research/highlight_model/README.md
+    # and research/audio_classifier/eval_quiet_guard.py on its saved indexes.
+    for number in ("0.955", "0.976", "5.06", "0.13", "0.003", "39.42", "65.56", "36.68", "61.28", "135", "29.095", "9.700", "9.695"):
         assert number in html
