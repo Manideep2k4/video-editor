@@ -65,19 +65,34 @@ def main(argv: list[str] | None = None) -> int:
     data, out = Path(args.data), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     ref_field = REFERENCE_FIELDS[args.reference]
-    refs = {r["id"]: r for r in (json.loads(l) for l in (data / "references.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())}
-    runs = [json.loads(l) for l in (data / "runs.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()] if (data / "runs.jsonl").is_file() else []
-    if not refs:
+    raw_refs = [json.loads(l) for l in (data / "references.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    # FLEURS numeric `id` repeats across te_in / hi_in / en_us (and occasionally
+    # within one config for the same wav), so dedupe by wav and key by (lang, id).
+    by_wav: dict[str, dict] = {}
+    for r in raw_refs:
+        by_wav[r.get("wav", f"{r.get('lang')}|{r.get('id')}")] = r
+    all_refs = list(by_wav.values())
+    refs_by_lang: dict[str, dict[str, dict]] = {
+        lang: {str(r["id"]): r for r in all_refs if r.get("lang") == lang} for lang in LANGS
+    }
+    raw_runs = [json.loads(l) for l in (data / "runs.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()] if (data / "runs.jsonl").is_file() else []
+    if not all_refs:
         print("no references to score; run fetch_fleurs.py first", file=sys.stderr)
         return 1
-    if not runs:
+    if not raw_runs:
         print("warning: no runs.jsonl yet; emitting empty cells", file=sys.stderr)
+
+    # One run per (lang, id, model, condition); last row wins if ever appended twice.
+    runs_by_key: dict[tuple, dict] = {}
+    for r in raw_runs:
+        runs_by_key[(r.get("lang"), str(r.get("id")), r.get("model"), r.get("condition"))] = r
 
     # cells[model][condition][lang] = list of (ref_norm, hyp_norm, detected, used)
     cells: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    by_clip: dict = defaultdict(dict)
-    for r in runs:
-        ref = refs.get(r["id"])
+    by_clip: dict = defaultdict(dict)  # (lang, id) -> {(model, condition): (lang, row)}
+    for r in runs_by_key.values():
+        lang = r.get("lang")
+        ref = refs_by_lang.get(lang, {}).get(str(r["id"]))
         if ref is None:
             continue
         row = (
@@ -86,8 +101,8 @@ def main(argv: list[str] | None = None) -> int:
             r.get("detected_language"),
             r.get("used_language"),
         )
-        cells[r["model"]][r["condition"]][r["lang"]].append(row)
-        by_clip[r["id"]][(r["model"], r["condition"])] = (r["lang"], row)
+        cells[r["model"]][r["condition"]][lang].append(row)
+        by_clip[(lang, str(r["id"]))][(r["model"], r["condition"])] = (lang, row)
 
     # Paired set: clips with every large-v3 condition done.
     complete = {

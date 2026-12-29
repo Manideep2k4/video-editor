@@ -6,7 +6,11 @@
 
     python research/asr_benchmark/run_groq.py
 
-Needs GROQ_API_KEY (or EDITOR_LLM_API_KEY) in the environment. Never reads .env.
+Needs GROQ_API_KEY (or EDITOR_LLM_API_KEY) in the environment. Never reads .env directly
+(load_dotenv() runs only inside main's API-key lookup, never on module import).
+
+Resume/dedupe keys are (lang, id, model, condition) and references are deduplicated
+by wav path, because FLEURS numeric ids repeat across te_in / hi_in / en_us.
 """
 
 from __future__ import annotations
@@ -21,14 +25,73 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent.parent / "src"))
-
-from editor.index import asr_groq as ag  # noqa: E402
-from editor.llm.dotenv import load_dotenv  # noqa: E402
 
 MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
 CONDITIONS = ("auto", "allowlist", "forced")
 ALLOWED = ["te", "hi", "en"]
+
+# Resume/dedupe key: (lang, id, model, condition). Bare numeric FLEURS `id` repeats
+# across te_in / hi_in / en_us, so `lang` is part of identity.
+CellKey = tuple[str, str, str, str]
+
+
+def _ensure_src_on_path() -> None:
+    src = str(ROOT.parent.parent / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+
+
+_ensure_src_on_path()
+# Importing the loader function does not read .env; load_dotenv() is only called in
+# _api_key(). Kept as a module attribute so tests can monkeypatch run_groq.load_dotenv.
+from editor.llm.dotenv import load_dotenv
+
+
+def _import_groq_module():
+    """Import editor's Groq helper lazily.
+
+    Kept out of module import time so unit tests / key-migration helpers can import
+    run_groq without importing editor or triggering any dotenv/.env loading.
+    """
+    _ensure_src_on_path()
+    from editor.index import asr_groq as ag
+
+    return ag
+
+
+def cell_key(lang: str, cid: object, model: str, condition: str) -> CellKey:
+    return (str(lang), str(cid), model, condition)
+
+
+def dedupe_refs_by_wav(refs: list[dict]) -> list[dict]:
+    """One reference per wav path (last row wins, matching the last write to that wav)."""
+    by_wav: dict[str, dict] = {}
+    for r in refs:
+        by_wav[r["wav"]] = r
+    return list(by_wav.values())
+
+
+def load_done_keys(out_path: Path) -> set[CellKey]:
+    """Build resume keys from existing runs.jsonl, migrating to (lang, id, model, condition).
+
+    Cached rows already store both `id` and `lang` from the same `ref` that supplied
+    `ref["wav"]`, so their transcripts belong to those (lang, id) audio clips. Only
+    the key derivation changes; runs.jsonl rows stay valid without re-transcription.
+    """
+    done: set[CellKey] = set()
+    if not out_path.is_file():
+        return done
+    for line in out_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # tolerate a torn final line from an interrupted run
+        if rec.get("lang") is None or "id" not in rec:
+            continue
+        done.add(cell_key(rec["lang"], rec["id"], rec["model"], rec["condition"]))
+    return done
 
 
 def _key_str(*parts: str) -> str:
@@ -52,7 +115,7 @@ class CachedTransport:
             cached = json.loads(path.read_text(encoding="utf-8"))
             return cached["status"], cached.get("headers", {}), cached["text"]
         for attempt in range(self.max_429 + 1):
-            status, resp_headers, text = ag._post(url, headers, body, timeout)
+            status, resp_headers, text = _import_groq_module()._post(url, headers, body, timeout)
             if status == 429:
                 try:
                     wait = float({k.lower(): v for k, v in resp_headers.items()}["retry-after"])
@@ -87,6 +150,7 @@ def _flac_bytes(wav: str) -> bytes:
 
 def _transcribe(transport: CachedTransport, data: bytes, model: str, condition: str, lang: str):
     """Return (text, detected_language, used_language). Reuses editor's Groq path."""
+    ag = _import_groq_module()
     tr = ag.GroqTranscriber(
         api_key="unused-in-transport",  # transport injects the real Authorization header
         model=model,
@@ -132,14 +196,10 @@ def main(argv: list[str] | None = None) -> int:
     if not key:
         print("GROQ_API_KEY (or EDITOR_LLM_API_KEY) is not set in the environment; not running Groq.", file=sys.stderr)
         return 2
-    refs = [json.loads(line) for line in refs_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    raw_refs = [json.loads(line) for line in refs_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    refs = dedupe_refs_by_wav(raw_refs)
     out_path = data / "runs.jsonl"
-    done: set[str] = set()
-    if out_path.is_file():
-        for line in out_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rec = json.loads(line)
-                done.add(f"{rec['id']}|{rec['model']}|{rec['condition']}")
+    done = load_done_keys(out_path)
 
     # build transport with real key injected without logging it
     base = CachedTransport(data / "cache", max_429=args.max_429)
@@ -158,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         for n, ref in enumerate(ordered, 1):
             for model in args.models:
                 for condition in args.conditions:
-                    cell = f"{ref['id']}|{model}|{condition}"
+                    cell = cell_key(ref["lang"], ref["id"], model, condition)
                     if cell in done:
                         continue
                     if base.rate_limited:
@@ -198,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"clip {n}/{len(ordered)}: {ref['lang']} {ref['id']} (new cells: {finished})", file=sys.stderr)
     if stopped:
         print("Stopped cleanly due to Groq rate limits; rerun the same command to resume from runs.jsonl.", file=sys.stderr)
-    print(f"finished {finished} new transcriptions (total cached rows: {len(done)})")
+    print(f"finished {finished} new transcriptions (total cached cells: {len(done)})")
     return 0 if not stopped else 3
 
 
