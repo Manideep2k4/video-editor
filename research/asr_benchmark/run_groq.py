@@ -177,15 +177,42 @@ def _api_key() -> str:
     return (os.environ.get("GROQ_API_KEY") or os.environ.get("EDITOR_LLM_API_KEY") or "").strip()
 
 
+def _csv_list(values: list[str] | None) -> list[str] | None:
+    """Accept comma lists (--models a,b) or space lists (--models a b); None = all."""
+    if not values:
+        return None
+    out: list[str] = []
+    for value in values:
+        for part in str(value).split(","):
+            item = part.strip()
+            if item and item not in out:
+                out.append(item)
+    return out or None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data", default=str(ROOT / "data"))
-    ap.add_argument("--models", nargs="+", default=list(MODELS))
-    ap.add_argument("--conditions", nargs="+", default=list(CONDITIONS))
+    ap.add_argument("--models", nargs="+", default=None,
+                    help="comma list of models (default: all models)")
+    ap.add_argument("--conditions", nargs="+", default=None,
+                    help="comma list of conditions auto,allowlist,forced (default: all)")
+    ap.add_argument("--langs", nargs="+", default=None,
+                    help="comma list of languages, e.g. te,hi (default: all)")
     ap.add_argument("--max-429", type=int, default=6)
     ap.add_argument("--pause", type=float, default=0.2, help="short pause between requests")
     ap.add_argument("--seed", type=int, default=0, help="fixed shuffle seed for balanced clip order")
     args = ap.parse_args(argv)
+
+    models = _csv_list(args.models) or list(MODELS)
+    conditions = _csv_list(args.conditions) or list(CONDITIONS)
+    langs = _csv_list(args.langs)
+    bad_models = [m for m in models if m not in MODELS]
+    bad_conds = [c for c in conditions if c not in CONDITIONS]
+    if bad_models:
+        ap.error(f"unknown --models value(s) {bad_models}; choose from {list(MODELS)}")
+    if bad_conds:
+        ap.error(f"unknown --conditions value(s) {bad_conds}; choose from {list(CONDITIONS)}")
 
     data = Path(args.data)
     refs_path = data / "references.jsonl"
@@ -198,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     raw_refs = [json.loads(line) for line in refs_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     refs = dedupe_refs_by_wav(raw_refs)
+    if langs is not None:
+        refs = [r for r in refs if r.get("lang") in langs]
     out_path = data / "runs.jsonl"
     done = load_done_keys(out_path)
 
@@ -216,8 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     random.Random(args.seed).shuffle(ordered)  # balanced te/hi/en at any stopping point
     with out_path.open("a", encoding="utf-8") as f:
         for n, ref in enumerate(ordered, 1):
-            for model in args.models:
-                for condition in args.conditions:
+            for model in models:
+                for condition in conditions:
                     cell = cell_key(ref["lang"], ref["id"], model, condition)
                     if cell in done:
                         continue
