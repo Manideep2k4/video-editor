@@ -24,6 +24,34 @@ Output is `reel.mp4` plus `reel.srt`. Add `--no-burn-captions` for the `.srt` on
 
 Captions end at clip boundaries, so a cut never repeats the same cue text on both sides. Silence cuts shrink around transcript words instead of cutting through speech. Groq ASR accepts `--languages te,hi,en` (a detected Indic language retries only in Indic) and `--verify-model whisper-large-v3-turbo`; agreement is scored only on chunks where both models returned the same language and is not an accuracy measure. `--transcript FILE` supplies the correct words when ASR gets them wrong.
 
+## ASR engines
+
+- `local` (`--asr`, default): faster-whisper on this machine (`--model`, `--language`).
+- `groq` (`--asr --engine groq`): hosted Whisper on Groq (needs `GROQ_API_KEY` or `EDITOR_LLM_API_KEY`).
+- `indic` (`--asr --engine indic`): local AI4Bharat IndicConformer (`ai4bharat/indic-conformer-600m-multilingual`), which beat Whisper on Telugu and Hindi in our FLEURS benchmark. It runs in a **separate `.venv-indic`** via a small subprocess worker so its torch/onnxruntime stack never mixes with the main venv. Needs `ffmpeg` on PATH and Silero VAD (`pip install -e ".[asr]"`) in the main venv.
+
+Create `.venv-indic` (Python 3.10; `.venv*/` is already in `.gitignore` — **never commit `.venv-indic`**). Exact pins from the benchmark setup:
+
+```bash
+python -m venv .venv-indic   # use Python 3.10 (3.10.7 in the benchmark setup)
+# CUDA 12.1 GPU build (Windows/Linux); CPU-only machines: torch==2.5.1 torchaudio==2.5.1 from PyPI and onnxruntime==1.20.0
+.venv-indic/Scripts/python -m pip install --index-url https://download.pytorch.org/whl/cu121 torch==2.5.1+cu121 torchaudio==2.5.1+cu121
+.venv-indic/Scripts/python -m pip install transformers==4.46.3 onnxruntime-gpu==1.20.0 numpy==1.26.4 soundfile==0.14.0 onnx==1.20.1 huggingface-hub==0.26.5
+# Linux path to python: .venv-indic/bin/python
+```
+
+The model repo is gated on Hugging Face: accept its terms once and run `huggingface-cli login` (cached HF login is used automatically; tokens are never read from `.env` by the worker). Model weights are downloaded to the normal HF cache on first use. If CUDA onnxruntime init fails, the worker falls back to CPU.
+
+Run it (run from the repo root so `./.venv-indic` is found, or set `EDITOR_INDIC_PYTHON` / pass `--indic-python`):
+
+```bash
+python -m editor.index talk.mp4 --source-id talk --asr --engine indic --language te --decoder ctc -o talk.index.json
+# --decoder rnnt selects the RNN-T head (default: ctc)
+# --indic-python .venv-indic/Scripts/python.exe  (or env EDITOR_INDIC_PYTHON)
+```
+
+Limits (stage A): **Telugu (`te`) and Hindi (`hi`) only** — other languages fail with "not benchmarked"; **one language per file** (`--language` is required and fixed for the whole file; no per-chunk language switching); **approximate word timings** (IndicConformer emits segment text, so VAD speech spans — merged across gaps < 0.3 s and split into equal pieces ≤ 20 s — have their words timed proportionally to normalised token length with a 0.02 s floor; supply `--transcript FILE` to align exact words onto these timings). Cache keys include `engine`, `decoder` and `language`.
+
 ## Audio guard (`--audio-classes`, opt-in)
 
 Install `pip install -e ".[dev,audio]"` and place the trained head at `research/audio_classifier/models/head.joblib` (git-ignored), then run `python -m editor.index clip.mp4 --audio-classes ...`. It classifies 3 s windows (1.5 s hop) into `speech` / `music` / `noise` using MIT AST embeddings + the trained head, writes merged `audio_classes` segments `{start, end, label, conf}` to the index, and makes `cut_silence` skip any silence range overlapping a `music` segment (any confidence). Without the flag, indexing and `cut_silence` are unchanged; missing dependencies or head file print one warning and skip.

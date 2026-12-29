@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .asr import FasterWhisperTranscriber
 from .asr_groq import GroqTranscriber
+from .asr_indic import IndicTranscriber
 from .pipeline import build_index
 
 
@@ -36,8 +37,14 @@ def main(argv: list[str] | None = None) -> int:
         "--languages", default=None,
         help="groq engine: comma-separated ISO codes allowed for detected speech, e.g. te,hi,en",
     )
-    parser.add_argument("--engine", default="local", choices=["local", "groq"],
-                        help="local = faster-whisper on this PC; groq = hosted Whisper (free tier)")
+    parser.add_argument("--engine", default="local", choices=["local", "groq", "indic"],
+                        help="local = faster-whisper on this PC; groq = hosted Whisper (free tier); "
+                             "indic = IndicConformer in .venv-indic (te/hi only, one language per file)")
+    parser.add_argument("--indic-python", default=None, metavar="PATH",
+                        help="indic engine: path to .venv-indic python (default: EDITOR_INDIC_PYTHON "
+                             "or ./.venv-indic/Scripts/python.exe)")
+    parser.add_argument("--decoder", choices=["ctc", "rnnt"], default="ctc",
+                        help="indic engine: IndicConformer decoding head (default: ctc)")
     parser.add_argument(
         "--verify-model", default=None, metavar="MODEL",
         help="groq engine: second free model for word agreement, e.g. whisper-large-v3-turbo",
@@ -113,7 +120,25 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     transcriber = None
-    if args.asr and args.engine == "groq":
+    if args.engine == "indic":
+        if args.language not in ("te", "hi"):
+            print(
+                f"--engine indic requires --language te or --language hi "
+                f"(one language per file; got {args.language!r})",
+                file=sys.stderr,
+            )
+            return 2
+        if args.asr:
+            try:
+                transcriber = IndicTranscriber(
+                    language=args.language,
+                    decoder=args.decoder,
+                    python=args.indic_python,
+                )
+            except (ValueError, RuntimeError) as exc:
+                print(f"indic ASR error: {exc}", file=sys.stderr)
+                return 2
+    elif args.asr and args.engine == "groq":
         from ..llm.dotenv import load_dotenv
 
         load_dotenv()
@@ -179,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
     if transcriber is not None:
         if args.asr and args.engine == "groq":
             asr_params.update({"engine": "groq", "model": "whisper-large-v3", "verify_model": args.verify_model, "chunk_s": locals().get('chunk_s'), "languages": locals().get('languages'), "language": args.language, "compare_indic": args.compare_indic})
+        elif args.asr and args.engine == "indic":
+            asr_params.update({"engine": "indic", "decoder": args.decoder, "language": args.language, "model": "indic-conformer-600m-multilingual"})
         else:
             asr_params.update({"engine": "local", "model": args.model, "language": args.language, "device": args.device, "lib": "faster-whisper"})
     audio_params = {"enabled": bool(classifier), "head_path": str(args.audio_classes or ""), "device": args.device, "encoder": "MIT/ast-finetuned-audioset-10-10-0.4593"}
