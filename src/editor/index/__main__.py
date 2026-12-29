@@ -1,6 +1,6 @@
 ## WHY: Build a MediaIndex once per source
 ## WHAT: Probes video, runs optional ASR/VAD/faces/highlights and writes JSON
-## RAISES: ffprobe/ffmpeg, transcriber or config errors; CLI returns non-zero
+## RAISES: CLI returns 2 with a one-line error for missing/unreadable input or missing ffmpeg/ffprobe
 ## CHANGE HERE: CLI flags and which analysis steps run
 """Build a media index from a video and print or save it as JSON.
 
@@ -16,6 +16,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from ..cli_errors import friendly_error_message
 from .asr import FasterWhisperTranscriber
 from .asr_groq import GroqTranscriber
 from .asr_indic import IndicTranscriber
@@ -106,6 +107,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out", default=None)
     args = parser.parse_args(argv)
 
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        return _run(args)
+    except Exception as exc:
+        msg = friendly_error_message(exc, input_path=args.video)
+        if msg is None:
+            raise
+        print(f"error: {msg}", file=sys.stderr)
+        return 2
+
+
+def _run(args: argparse.Namespace) -> int:
     supplied = None
     if args.transcript:
         from .align_text import parse_transcript
@@ -210,7 +227,8 @@ def main(argv: list[str] | None = None) -> int:
             asr_params.update({"engine": "local", "model": args.model, "language": args.language, "device": args.device, "lib": "faster-whisper"})
     audio_params = {"enabled": bool(classifier), "head_path": str(args.audio_classes or ""), "device": args.device, "encoder": "MIT/ast-finetuned-audioset-10-10-0.4593"}
     cache_params = {"asr": asr_params, "audio_classes": audio_params}
-    print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
+    if transcriber is not None:
+        print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     # run visual sidecar in parallel with the main index stages when jobs>1
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=max(1, int(args.jobs))) as ex:

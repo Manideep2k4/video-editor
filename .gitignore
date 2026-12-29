@@ -22,3 +22,4 @@ research/*/results/
 *.index.json
 *.srt
 *.npz
+/results/

@@ -1,6 +1,6 @@
 ## WHY: CLI smoke test for the planner and optional render without a UI
 ## WHAT: Parses intent/index/video/render/cleanup flags and prints steps, findings and EDL
-## RAISES: argparse/ffprobe errors and config errors from the planner
+## RAISES: exits 2 with a one-line error for missing/unreadable input, missing ffmpeg/ffprobe or bad config
 ## CHANGE HERE: CLI flags, optional caption cleanup and printed output
 """Smoke-test the planner from the command line, with no video needed.
 
@@ -22,6 +22,13 @@ import sys
 from pathlib import Path
 
 from ..edl import Source, new_edl
+from ..cli_errors import (
+    FriendlyCliError,
+    check_readable_file,
+    check_tools_available,
+    friendly_error_message,
+    one_line,
+)
 from ..index import MediaIndex
 from ..index.schema import Filler, Span, Word
 from ..llm import ConfigError, client_from_env
@@ -154,12 +161,34 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
 
-    index = (
-        MediaIndex(**json.loads(Path(args.index).read_text(encoding="utf-8"))) if args.index else _demo_index()
-    )
+    try:
+        return _run(args)
+    except Exception as exc:
+        msg = friendly_error_message(exc, input_path=args.video)
+        if msg is None:
+            raise
+        print(f"error: {msg}", file=sys.stderr)
+        return 2
+
+
+def _run(args: argparse.Namespace) -> int:
     if args.render and not args.video:
         print("error: --render needs --video <the source file>", file=sys.stderr)
         return 2
+    if args.index:
+        check_readable_file(args.index, "index file")
+        raw = Path(args.index).read_text(encoding="utf-8")
+        try:
+            index = MediaIndex(**json.loads(raw))
+        except json.JSONDecodeError as exc:
+            raise FriendlyCliError(
+                f"cannot parse index file '{args.index}': {one_line(exc.msg, 120)}"
+            ) from exc
+    else:
+        index = _demo_index()
+    if args.video:
+        check_readable_file(args.video, "input video")
+        check_tools_available("ffprobe", *(("ffmpeg",) if args.render else ()))
     has_video, has_audio = _streams(args.video) if args.video else (True, True)
     if args.render and not has_video:
         print(
