@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 
 import numpy as np
-
 
 SR = 16000
 WIN_S = 3.0
@@ -60,7 +58,7 @@ class Wav2Vec2Embedder:
         self.fe = AutoFeatureExtractor.from_pretrained(model_name)
         try:
             self.model = AutoModel.from_pretrained(model_name, use_safetensors=True).to(device)
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Fallback for environments/models without safetensors; may require torch>=2.6.
             self.model = AutoModel.from_pretrained(model_name).to(device)
         self.model.eval()
@@ -96,7 +94,7 @@ def run(manifest: Path, out_dir: Path, *, model_name: str, device: str, limit: i
     for row in rows:
         try:
             arr = load_audio(row["path"])
-        except Exception:
+        except Exception:  # noqa: BLE001
             errors += 1
             continue
         for n, (start_s, chunk) in enumerate(windows(arr)):

@@ -16,7 +16,8 @@ import json
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, Protocol
+from collections.abc import Callable
+from typing import Protocol
 from urllib.parse import urlparse
 
 MAX_WAIT_S = 30.0

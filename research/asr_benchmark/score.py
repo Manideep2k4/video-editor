@@ -33,9 +33,7 @@ def normalise(text: str) -> str:
     keep = []
     for ch in text:
         cat = unicodedata.category(ch)
-        if cat[0] in ("L", "N") or ch.isspace():
-            keep.append(ch)
-        elif cat in ("Mn", "Mc", "Me"):
+        if cat[0] in ("L", "N") or ch.isspace() or cat in ("Mn", "Mc", "Me"):
             keep.append(ch)
         else:
             keep.append(" ")  # punctuation splits words instead of fusing them
@@ -166,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         "",
         "## Paired table (complete clips with all large-v3 conditions)",
         "",
-        f"Complete clips per language: " + ", ".join(f"{lang}: {complete_counts.get(lang, 0)}" for lang in LANGS)
+        "Complete clips per language: " + ", ".join(f"{lang}: {complete_counts.get(lang, 0)}" for lang in LANGS)
         + f" (total {len(complete)})",
         "",
         "| Language | Condition | n | WER % | CER % | LID accuracy % |",

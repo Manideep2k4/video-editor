@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
-
 from extract_embeddings import SR, WIN_S, Wav2Vec2Embedder, load_audio, windows
 from train_eval import LABELS, load_model
 

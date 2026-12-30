@@ -5,7 +5,6 @@
 import pytest
 
 from editor.edl import Caption, Clip, Crop, Edl, Source
-
 from evals import metrics
 
 

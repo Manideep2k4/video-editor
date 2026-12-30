@@ -12,7 +12,6 @@ baseline and the fallback when an LLM is unavailable.
 from __future__ import annotations
 
 import re
-
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field

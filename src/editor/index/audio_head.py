@@ -15,6 +15,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 DEFAULT_ENCODER = "MIT/ast-finetuned-audioset-10-10-0.4593"
 SR = 16_000
@@ -44,7 +48,7 @@ def verify_head_checksum(head_path: Path) -> tuple[bool, str]:
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         expected = str(meta.get("sha256") or "").strip().lower()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return False, f"checksum file unreadable: {exc}"
     if not expected:
         return False, "checksum file missing sha256"
@@ -62,7 +66,7 @@ def load_audio(path: str, sr: int = SR):
 
         y, _ = librosa.load(path, sr=sr, mono=True)
         return y.astype(np.float32)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     import subprocess
 
@@ -100,7 +104,7 @@ class ASTEmbedder:
             self.model = ASTForAudioClassification.from_pretrained(
                 model_name, output_hidden_states=True, use_safetensors=True
             ).to(self.device)
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.model = ASTForAudioClassification.from_pretrained(
                 model_name, output_hidden_states=True
             ).to(self.device)
@@ -108,7 +112,7 @@ class ASTEmbedder:
             self.model = self.model.half()
         self.model.eval()
 
-    def embed(self, chunks: list) -> "np.ndarray":
+    def embed(self, chunks: list) -> np.ndarray:
         import numpy as np
 
         inputs = self.fe([c.tolist() for c in chunks], sampling_rate=SR, return_tensors="pt", padding=True)
@@ -134,7 +138,7 @@ class TrainedHead:
         self.classes = [str(c) for c in classes]
         self.embedder = embedder or ASTEmbedder(encoder_model, device=device)
 
-    def predict(self, chunks: list) -> tuple[list[str], "np.ndarray"]:
+    def predict(self, chunks: list) -> tuple[list[str], np.ndarray]:
         import numpy as np
 
         x = self.scaler.transform(self.embedder.embed(chunks))

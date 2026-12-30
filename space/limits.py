@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from typing import Callable
+from collections.abc import Callable
 
 MAX_MB = 40
 MAX_SECONDS = 60.0

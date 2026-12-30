@@ -55,7 +55,7 @@ class HaarDetector:
         for frame in frames:
             gray = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY)
             gray = cv2.equalizeHist(gray)
-            h, w = gray.shape
+            _, w = gray.shape
             boxes = cascade.detectMultiScale(
                 gray,
                 scaleFactor=self.scale_factor,

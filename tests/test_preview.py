@@ -4,11 +4,11 @@
 ## CHANGE HERE: Add cases next to the matching behaviour
 import subprocess
 
+from conftest import needs_ffmpeg
+
 from editor.edl import Caption, Source, new_edl
 from editor.preview import PreviewResult, inspect_preview, render_preview
 from editor.preview.inspect import probe_media, scan_video
-
-from conftest import needs_ffmpeg
 
 
 def fake_completed(returncode=0, stdout="", stderr=""):

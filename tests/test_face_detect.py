@@ -4,6 +4,7 @@
 ## CHANGE HERE: Add cases next to the matching behaviour
 import sys
 import types
+from typing import ClassVar
 
 import pytest
 
@@ -115,7 +116,7 @@ def test_mediapipe_tasks_detector_parses_bounding_boxes(monkeypatch, tmp_path):
 
     class FakeDetection:
         bounding_box = FakeBox()
-        categories = [types.SimpleNamespace(score=0.91)]
+        categories: ClassVar = [types.SimpleNamespace(score=0.91)]
 
     class FakeMpDetector:
         def __enter__(self):

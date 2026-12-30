@@ -11,7 +11,7 @@ A bad configuration raises ConfigError at startup instead of failing later.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from ..llm import client_from_env
 from ..llm.dotenv import load_dotenv

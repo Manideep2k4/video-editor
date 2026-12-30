@@ -23,7 +23,6 @@ from editor.index.pipeline import build_index
 from editor.llm import OpenAICompatClient
 from editor.llm.providers import PRESETS
 from editor.render import build_command, to_srt
-
 from limits import friendly_error, validate_upload
 
 _LOCK = threading.Lock()
@@ -133,7 +132,7 @@ def analyse(video, instruction, api_key, languages, quality):
         return state, gr.update(choices=choices, value=values, visible=True), msg, gr.update(visible=bool(items))
     except gr.Error:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         raise gr.Error(friendly_error(exc, api_key or "")) from None
 
 
@@ -161,7 +160,7 @@ def render_selected(state, selected_ids, quality):
         plan_path = workdir / "plan.json"
 
         cmd = build_command(result, str(out_path), quality=(quality or "balanced"))
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             raise gr.Error("Video rendering failed. Try a different quality or a shorter clip.")
 
@@ -177,7 +176,7 @@ def render_selected(state, selected_ids, quality):
         return str(out_path), str(srt_path), str(plan_path), state
     except gr.Error:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         # ffmpeg/subprocess errors get a friendly message; never leak key/traceback
         raise gr.Error(friendly_error(exc, "")) from None
 

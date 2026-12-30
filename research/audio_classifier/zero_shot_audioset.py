@@ -14,10 +14,8 @@ import argparse
 import json
 import re
 import sys
-from pathlib import Path
 
 import numpy as np
-
 from extract_embeddings import SR, load_audio, windows
 
 DEFAULT_MODEL = "MIT/ast-finetuned-audioset-10-10-0.4593"
@@ -114,7 +112,7 @@ class AudioSetZeroShot:
                 self.model = AutoModelForAudioClassification.from_pretrained(
                     model_name, use_safetensors=True
                 ).to(device)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 self.model = AutoModelForAudioClassification.from_pretrained(model_name).to(device)
         except (RuntimeError, MemoryError) as exc:
             msg = str(exc).lower()

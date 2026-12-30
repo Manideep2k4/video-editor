@@ -9,7 +9,12 @@ MediaPipe is optional and never downloads a model at runtime.
 """
 
 from .base import Detection, FaceDetector, VideoFrame
-from .detectors import HaarDetector, MediaPipeLegacyDetector, MediaPipeTasksDetector, build_detector
+from .detectors import (
+    HaarDetector,
+    MediaPipeLegacyDetector,
+    MediaPipeTasksDetector,
+    build_detector,
+)
 from .frames import iter_video_frames
 from .tracking import build_tracks
 

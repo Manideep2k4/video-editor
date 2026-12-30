@@ -8,7 +8,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-
 from extract_embeddings import SR, load_audio
 from make_test_clips import find_files, write_mp4
 

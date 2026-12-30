@@ -23,8 +23,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ..errors import AsrError
 from ..llm.client import LLMError
@@ -337,8 +337,10 @@ class GroqTranscriber:
                 ))
         if rows:
             lines = [
-                f"{'chunk':>14}  {'detected':<10}  {'used':<6}  "
-                f"{'script':<11}  {'words':>5}  {'logprobs':<15}  corrected"
+                (
+                    f"{'chunk':>14}  {'detected':<10}  {'used':<6}  "
+                    f"{'script':<11}  {'words':>5}  {'logprobs':<15}  corrected"
+                )
             ]
             for s, e, detected, used, script, count, probs, corrected in rows:
                 lines.append(

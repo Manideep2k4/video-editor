@@ -15,8 +15,8 @@ is free only while the account has no billing enabled, so do not enable it.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 from .client import OpenAICompatClient
 

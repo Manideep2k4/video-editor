@@ -2,14 +2,18 @@
 ## WHAT: Tests manifest building, embedding shape, training/eval, baseline, and label_audio
 ## RAISES: assertion failures
 ## CHANGE HERE: Add cases for new pipeline behaviour
-from pathlib import Path
-
 import numpy as np
-
 from build_dataset import build_manifest, ensure_synthetic
-from extract_embeddings import SR, Wav2Vec2Embedder, load_audio, windows
+from extract_embeddings import SR
 from label import label_audio
-from train_eval import MLP, confusion, per_class_f1, train_mlp, save_model, load_model, evaluate_baseline
+from train_eval import (
+    MLP,
+    confusion,
+    evaluate_baseline,
+    per_class_f1,
+    save_model,
+    train_mlp,
+)
 
 
 def test_manifest_is_leak_free_and_has_labels(tmp_path):
@@ -63,7 +67,8 @@ def test_train_mlp_learns_separable_data():
 
 
 def test_baseline_marks_silence_and_not_tone(tmp_path):
-    import wave, math, subprocess
+    import math
+    import wave
     silence = tmp_path / "sil.wav"
     with wave.open(str(silence), "wb") as wf:
         wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(SR)
@@ -130,6 +135,7 @@ def test_audioset_label_mapping_and_scores():
 
 def test_zero_shot_label_audio_with_fake_model(tmp_path, monkeypatch):
     import wave
+
     import zero_shot_audioset as zs
     audio = tmp_path / "a.wav"
     with wave.open(str(audio), "wb") as wf:
@@ -160,7 +166,9 @@ def test_parse_label_file_aliases_and_comments(tmp_path):
 
 
 def test_eval_clips_deleted_music_and_f1(tmp_path):
-    import math, wave
+    import math
+    import wave
+
     import eval_clips as ec
     clips = tmp_path / "clips"
     clips.mkdir()
@@ -191,6 +199,7 @@ def test_eval_clips_deleted_music_and_f1(tmp_path):
 
 def test_make_test_clips_fake_sources(tmp_path):
     import wave
+
     import make_test_clips as mtc
     from eval_clips import parse_label_file
 
@@ -227,7 +236,9 @@ def test_make_test_clips_fake_sources(tmp_path):
 
 
 def test_trained_head_load_and_merge(monkeypatch):
-    import sys, types
+    import sys
+    import types
+
     import head as head_mod
 
     class FakeScaler:

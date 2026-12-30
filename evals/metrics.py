@@ -27,7 +27,7 @@ FacePos = Sequence[float]  # (t_s, cx, cy)
 
 
 def _bin(t: float, bin_s: float) -> int:
-    return int(round(t / bin_s))
+    return round(t / bin_s)
 
 
 def _span_bins(spans: Iterable[Span], bin_s: float = BIN_S) -> set[int]:

@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 from pathlib import Path
 
 import numpy as np
-
 
 LABELS = ["speech", "music", "noise"]
 L2I = {l: i for i, l in enumerate(LABELS)}
@@ -100,7 +98,8 @@ def train_mlp(x, y, *, epochs=200, lr=0.05, seed=7, l2=1e-3):
     return model
 
 
-def confusion(y_true, y_pred, n_classes=len(LABELS)):
+def confusion(y_true, y_pred, n_classes=None):
+    n_classes = len(LABELS) if n_classes is None else n_classes
     m = np.zeros((n_classes, n_classes), dtype=int)
     for t, p in zip(y_true, y_pred):
         m[int(t), int(p)] += 1
@@ -209,7 +208,7 @@ def run(features_root: Path, out_dir: Path, *, seed: int = 7, epochs: int = 200,
         pred = model.predict(x)
         cm = confusion(y, pred)
         per, macro = per_class_f1(cm)
-        return {"n": int(len(x)), "per_class": per, "macro_f1": macro,
+        return {"n": len(x), "per_class": per, "macro_f1": macro,
                 "confusion_matrix": cm.tolist(), "labels": LABELS}
 
     dev = eval_split(xden, yde)
@@ -218,7 +217,7 @@ def run(features_root: Path, out_dir: Path, *, seed: int = 7, epochs: int = 200,
 
     result = {
         "seed": seed, "epochs": epochs, "features_root": str(features_root),
-        "train_n": int(len(xtr)), "dev": dev, "test": test,
+        "train_n": len(xtr), "dev": dev, "test": test,
         "baseline_silencedetect": baseline,
         "notes": [
             "Classifier trained on frozen wav2vec2-base mean-pooled embeddings + small MLP.",

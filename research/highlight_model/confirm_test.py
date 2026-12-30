@@ -4,11 +4,7 @@
 ## CHANGE HERE: Smoothing kernels, input path
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import numpy as np
-
 from features import DATA_ROOT, FEAT_ROOT, load_jsonl
 from improvements import eval_hl, make_preds, smooth
 

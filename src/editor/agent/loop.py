@@ -48,7 +48,7 @@ class Step(BaseModel):
     note: str = ""
     ops: int = 0
     error: str = ""
-    patch: "Patch | None" = None  # kept so the user can inspect or re-apply individual steps
+    patch: Patch | None = None  # kept so the user can inspect or re-apply individual steps
 
 
 class AgentResult(BaseModel):
@@ -79,7 +79,8 @@ def _checks(
     try:
         preview = render_preview(after, path)
         findings += preview_findings(after, str(path), preview=preview)
-    except Exception as exc:  # a broken preview must never lose the first result
+    # a broken preview must never lose the first result
+    except Exception as exc:  # noqa: BLE001
         findings.append(
             Finding(
                 severity="warn",
@@ -229,7 +230,8 @@ def run_agent(
                 break
             try:
                 retry = planner.plan(f"{intent}\n\n{feedback(findings)}", edl, indexes)
-            except Exception:  # a failing planner must not lose the first result
+            # a failing planner must not lose the first result
+            except Exception:  # noqa: BLE001
                 break
             if not retry.calls:
                 break

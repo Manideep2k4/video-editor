@@ -36,7 +36,7 @@ def freeze_min(preview_fps: float) -> float:
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, capture_output=True, text=True)
+    return subprocess.run(args, capture_output=True, text=True, check=False)
 
 
 def _pairs(
@@ -82,8 +82,10 @@ def scan_video(
     scan = _run(
         [
             ffmpeg, "-hide_banner", "-nostats", "-i", str(path),
-            "-vf", f"freezedetect=n=0.003:d={FREEZE_MIN_S},"
-                   f"blackdetect=d={BLACK_MIN_S}:pix_th=0.10",
+            "-vf", (
+                f"freezedetect=n=0.003:d={FREEZE_MIN_S},"
+                f"blackdetect=d={BLACK_MIN_S}:pix_th=0.10"
+            ),
             "-an", "-f", "null", "-",
         ]
     )

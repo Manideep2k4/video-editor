@@ -253,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     model = None
     try:
         model = load_and_warm(use_cuda)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         if _is_auth_error(exc):
             print(
                 f"Model download/access refused for {args.model}: {type(exc).__name__}: {str(exc)[:300]}\n"
@@ -272,12 +272,12 @@ def main(argv: list[str] | None = None) -> int:
         gc.collect()
         try:
             torch.cuda.empty_cache()
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
         use_cuda = False
         try:
             model = load_and_warm(False)
-        except Exception as cpu_exc:
+        except Exception as cpu_exc:  # noqa: BLE001
             if _is_auth_error(cpu_exc):
                 print(
                     f"Model download/access refused for {args.model}: {type(cpu_exc).__name__}",

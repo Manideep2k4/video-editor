@@ -2,17 +2,16 @@
 ## WHAT: Unit and CLI tests for editor.index / editor.agent friendly input/tool errors
 ## RAISES: assertion failures identify broken error contracts
 ## CHANGE HERE: Friendly-error cases; keep unrelated exceptions asserting raw raise
-import json
 import subprocess
 from pathlib import Path
 
 import pytest
-
 from conftest import needs_ffmpeg
+
 from editor.agent.__main__ import main as agent_main
 from editor.cli_errors import one_line
-from editor.index.__main__ import main as index_main
 from editor.index import pipeline
+from editor.index.__main__ import main as index_main
 from editor.index.schema import Word
 
 

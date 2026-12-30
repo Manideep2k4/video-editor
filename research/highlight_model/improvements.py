@@ -12,15 +12,15 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch import nn
-
 from data import build_target
-from features import CACHE, DATA_ROOT, FEAT_ROOT, FeatureCache, MAX_L, MAX_T, _read, load_jsonl
+from features import DATA_ROOT, FEAT_ROOT, FeatureCache, _read, load_jsonl
+from torch import nn
 
 ROOT = Path(__file__).resolve().parent
 MOMENT_DETR = ROOT / "data" / "moment_detr"
 sys.path.insert(0, str(MOMENT_DETR))
-import standalone_eval.eval as official_eval  # noqa: E402
+import standalone_eval.eval as official_eval
+
 
 # Run official metric functions serially in-process (avoids spawn overhead / DLL pressure).
 class _SerialPool:
@@ -205,7 +205,6 @@ class TextCrossAttnHead(nn.Module):
 
     def forward(self, vid: torch.Tensor, text: torch.Tensor,
                 lhs: torch.Tensor, lhs_mask: torch.Tensor) -> torch.Tensor:
-        t = vid.shape[1]
         q = self.vid_proj(vid)
         k = self.tok_proj(lhs)
         key_pad = lhs_mask < 0.5

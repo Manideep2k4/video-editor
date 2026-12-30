@@ -77,7 +77,7 @@ def test_empty_transcript_raises():
 
 def _cli(monkeypatch, words):
     import editor.index.__main__ as cli
-    import editor.index.pipeline as pipeline
+    from editor.index import pipeline
 
     fake = SimpleNamespace(
         words=words, silences=[], model_dump_json=lambda **_: "{}"

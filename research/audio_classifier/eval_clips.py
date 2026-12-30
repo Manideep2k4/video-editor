@@ -18,7 +18,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-
 from extract_embeddings import SR, load_audio
 from train_eval import LABELS, confusion, per_class_f1
 
@@ -132,8 +131,10 @@ def evaluate(clips_dir: Path, label_file: Path, *, out_dir: Path,
     """Run all methods on clips in the label file; write results.json + results.md."""
     truth = parse_label_file(label_file, clips_dir)
     if methods is None:
-        from head import DEFAULT_HEAD, label_audio as head_label
-        from zero_shot_audioset import DEFAULT_MODEL, label_audio as zs_label
+        from head import DEFAULT_HEAD
+        from head import label_audio as head_label
+        from zero_shot_audioset import DEFAULT_MODEL
+        from zero_shot_audioset import label_audio as zs_label
 
         methods = {
             "silence_rule": lambda p, d: silence_rule_spans(p, d, noise_db=noise_db, min_s=min_s),
@@ -160,7 +161,7 @@ def evaluate(clips_dir: Path, label_file: Path, *, out_dir: Path,
             t0 = time.perf_counter()
             try:
                 preds[name] = fn(key, dur)
-            except Exception as exc:  # noqa: BLE001 - report per-clip errors, keep evaluating
+            except Exception as exc:  # noqa: BLE001
                 errors.append(f"{name} failed on {Path(key).name}: {exc}")
                 preds[name] = []
             elapsed[name] += time.perf_counter() - t0
@@ -258,7 +259,8 @@ def main(argv=None) -> int:
     out_dir = Path(args.out)
 
     import head as head_mod
-    from zero_shot_audioset import AudioSetZeroShot, DEFAULT_MODEL, SMALL_MODEL, label_audio as zs_label
+    from zero_shot_audioset import DEFAULT_MODEL, SMALL_MODEL, AudioSetZeroShot
+    from zero_shot_audioset import label_audio as zs_label
 
     methods: dict[str, callable] = {
         "silence_rule": lambda p, d: silence_rule_spans(p, d, noise_db=args.noise_db, min_s=args.min_s),

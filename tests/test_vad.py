@@ -3,10 +3,9 @@
 ## RAISES: assertion failures identify the broken rule
 ## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
+from conftest import needs_ffmpeg
 
 from editor.index import Span, detect_speech_spans, silences_from_speech
-
-from conftest import needs_ffmpeg
 
 
 def spans(pairs):

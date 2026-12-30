@@ -52,11 +52,11 @@ def classify_audio(
     """Return merged [{start, end, label, conf}] segments, or [] when skipped."""
     hp = Path(head_path) if head_path is not None else default_head_path()
     try:
-        import joblib  # noqa: F401
-        import numpy  # noqa: F401
-        import sklearn  # noqa: F401
-        import torch  # noqa: F401
-        import transformers  # noqa: F401
+        import joblib  # noqa: F401 - probe optional dependency
+        import numpy  # noqa: F401 - probe optional dependency
+        import sklearn  # noqa: F401 - probe optional dependency
+        import torch  # noqa: F401 - probe optional dependency
+        import transformers  # noqa: F401 - probe optional dependency
     except ImportError as exc:
         print(
             f"warning: audio classification skipped (missing dependency: {exc}); "
@@ -76,6 +76,6 @@ def classify_audio(
             {"start": s, "end": e, "label": lab, "conf": conf}
             for s, e, lab, conf in spans
         ])
-    except Exception as exc:  # noqa: BLE001 - opt-in feature must never crash indexing
+    except Exception as exc:  # noqa: BLE001
         print(f"warning: audio classification skipped ({str(exc)[:160]})", file=sys.stderr)
         return []

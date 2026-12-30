@@ -5,7 +5,6 @@
 ## CHANGE HERE: Add cases next to the item they protect
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 from unittest import mock
@@ -176,7 +175,7 @@ def test_space_default_checkboxes_exclude_flagged_items(monkeypatch, tmp_path):
     fake_res = types.SimpleNamespace(planner="fake", clarification=None, steps=[skipped_step, ok_step])
     monkeypatch.setattr(app, "run_agent", lambda *a, **k: fake_res)
 
-    state, steps_update, msg, _ = app.analyse(str(video), "tidy up", "gsk_test", ["en"], "balanced")
+    state, steps_update, _msg, _ = app.analyse(str(video), "tidy up", "gsk_test", ["en"], "balanced")
     flagged = [it for it in state["items"] if it["flagged"]]
     normal = [it for it in state["items"] if not it["flagged"]]
     assert len(flagged) == 1 and len(normal) == 1
@@ -458,6 +457,7 @@ def test_groq_no_key_cli_exit2_one_line(capsys, monkeypatch):
 
 def test_indic_missing_venv_and_worker_failure_asrerror_and_cli(tmp_path, capsys, monkeypatch):
     import numpy as np
+
     from editor.index import vad
 
     missing = str(tmp_path / "nope" / "python.exe")

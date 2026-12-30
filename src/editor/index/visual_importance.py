@@ -100,12 +100,12 @@ def load_clip_model(device: str = "auto"):
         dev = torch.device(dev_name)
         try:
             model = CLIPModel.from_pretrained(MODEL_NAME, use_safetensors=True).to(dev).eval()
-        except Exception:
+        except Exception:  # noqa: BLE001
             model = CLIPModel.from_pretrained(MODEL_NAME).to(dev).eval()
         if use_cuda:
             model = model.half()
         processor = CLIPProcessor.from_pretrained(MODEL_NAME)
-    except Exception as exc:  # noqa: BLE001 - offline / missing weights
+    except Exception as exc:  # noqa: BLE001
         _warn(f"CLIP model unavailable ({exc})")
         return None
     out = {"model": model, "processor": processor, "torch": torch, "device": dev, "fp16": use_cuda}
@@ -113,7 +113,7 @@ def load_clip_model(device: str = "auto"):
     return out
 
 
-def embed_frames(frames: "np.ndarray", device: str = "auto", batch_size: int = 16) -> "np.ndarray | None":
+def embed_frames(frames: np.ndarray, device: str = "auto", batch_size: int = 16) -> np.ndarray | None:
     """Return L2-normalized fp16 [T, 512] CLIP image embeddings."""
     loaded = load_clip_model(device)
     if loaded is None:
@@ -151,7 +151,7 @@ def embed_video_to_sidecar(
             hit = cache.get(cache.cache_root(), key)
             if hit and out.exists():
                 return out
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
     if load_clip_model(device) is None:
         return None
@@ -166,13 +166,13 @@ def embed_video_to_sidecar(
         try:
             h = cache.file_sha256(video)
             key = cache.make_key(media_hash=h, stage="clip_sidecar", params=params)
-            cache.put(cache.cache_root(), key, {"sidecar": str(out), "t": int(len(emb))})
-        except Exception:
+            cache.put(cache.cache_root(), key, {"sidecar": str(out), "t": len(emb)})
+        except Exception:  # noqa: BLE001, S110
             pass
     return out
 
 
-def load_sidecar(video_or_sidecar: str | Path) -> "np.ndarray | None":
+def load_sidecar(video_or_sidecar: str | Path) -> np.ndarray | None:
     """Load [T, 512] embeddings from a sidecar, or None if absent/unreadable."""
     if np is None:
         return None

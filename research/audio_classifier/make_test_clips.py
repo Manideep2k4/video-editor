@@ -13,13 +13,11 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 import random
 import subprocess
 from pathlib import Path
 
 import numpy as np
-
 from extract_embeddings import SR, load_audio
 
 DEFAULT_SPEECH = Path("research/audio_classifier/data/LibriSpeech/dev-clean")
@@ -87,7 +85,7 @@ def write_mp4(path: Path, audio: np.ndarray) -> None:
         "-t", f"{dur:.3f}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-shortest", str(path),
     ]
-    proc = subprocess.run(cmd, input=audio.astype(np.float32).tobytes(), capture_output=True)
+    proc = subprocess.run(cmd, input=audio.astype(np.float32).tobytes(), capture_output=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg mux failed: {proc.stderr.decode('utf-8', 'ignore')[-400:]}")
 
@@ -113,7 +111,7 @@ def make_clip(idx: int, *, speech_paths: list[Path], music_paths: list[Path],
         k += 1
         seg_s = rng.uniform(seg_min_s, seg_max_s)
         seg_s = min(seg_s, max(seg_min_s * 0.5, target_dur - t))
-        length = int(round(seg_s * SR))
+        length = round(seg_s * SR)
         if len(chunks) == 0:
             gap = 0.0
         else:
@@ -125,7 +123,7 @@ def make_clip(idx: int, *, speech_paths: list[Path], music_paths: list[Path],
             else:
                 gap = rng.uniform(gap_min_s, gap_max_s)
         if gap > 0:
-            g = int(round(gap * SR))
+            g = round(gap * SR)
             chunks.append(np.zeros(g, dtype=np.float32))
             rows.append((t, t + gap, "silence"))
             t += gap

@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
                         text, detected, used = _transcribe(
                             auth_transport, data_bytes, model, condition, ref["lang"]
                         )
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001
                         msg = str(exc).replace(key, "[redacted]")
                         print(f"failed {cell}: {msg[:200]}", file=sys.stderr)
                         if "429" in msg or "rate limited" in msg.lower():

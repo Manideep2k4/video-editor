@@ -3,7 +3,6 @@
 import json
 
 from editor.index import cache
-from editor.index import audio_head
 
 
 def test_cache_key_stable_and_sensitive(tmp_path):
@@ -61,7 +60,8 @@ def test_audio_head_checksum_mismatch_warns_and_skips(tmp_path, capsys, monkeypa
     (tmp_path / "head.joblib.sha256").write_text(json.dumps({"sha256": "0" * 64}), encoding="utf-8")
 
     # stub deps so classify_audio reaches checksum check
-    import sys, types
+    import sys
+    import types
     for name in ("joblib", "numpy", "sklearn", "torch", "transformers"):
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     # make joblib.load exist but checksum should fail before load is meaningful

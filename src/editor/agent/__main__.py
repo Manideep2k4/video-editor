@@ -21,7 +21,6 @@ import os
 import sys
 from pathlib import Path
 
-from ..edl import Source, new_edl
 from ..cli_errors import (
     FriendlyCliError,
     check_readable_file,
@@ -29,6 +28,7 @@ from ..cli_errors import (
     friendly_error_message,
     one_line,
 )
+from ..edl import Source, new_edl
 from ..index import MediaIndex
 from ..index.schema import Filler, Span, Word
 from ..llm import ConfigError, client_from_env
@@ -64,7 +64,7 @@ def _streams(path: str) -> tuple[bool, bool]:
     done = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
         capture_output=True,
-        text=True,
+        text=True, check=False,
     )
     kinds = set(done.stdout.split())
     return "video" in kinds, "audio" in kinds
@@ -77,7 +77,7 @@ def _dimensions(path: str) -> tuple[int | None, int | None]:
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
          "stream=width,height:stream_side_data=rotation", "-of", "json", path],
         capture_output=True,
-        text=True,
+        text=True, check=False,
     )
     try:
         stream = json.loads(done.stdout)["streams"][0]
@@ -275,7 +275,7 @@ def _render(edl, out: str, burn: bool, font: str | None = None, quality: str = "
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print("rendering...")
-    done = subprocess.run(cmd, capture_output=True, text=True)
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         lines = [ln for ln in done.stderr.splitlines() if ln.strip()]
         print("ffmpeg failed:\n" + "\n".join(l[:300] for l in lines[:3] + ["..."] + lines[-3:]), file=sys.stderr)

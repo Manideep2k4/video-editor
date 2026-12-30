@@ -7,10 +7,9 @@ import types
 
 import pytest
 
-from editor.index import AudioClass, MediaIndex, Span, build_index
+from editor.index import AudioClass, MediaIndex, Span, build_index, pipeline
 from editor.index import __main__ as index_main
 from editor.index import audio_classes as ac
-from editor.index import pipeline
 from editor.tools import ToolContext, run_tool
 
 

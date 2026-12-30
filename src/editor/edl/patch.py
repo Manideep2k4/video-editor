@@ -11,7 +11,7 @@ original EDL is never mutated, which is what makes undo and diffs cheap.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -28,7 +28,7 @@ class DeleteRange(BaseModel):
     end: float = Field(gt=0)
 
     @model_validator(mode="after")
-    def _ordered(self) -> "DeleteRange":
+    def _ordered(self) -> DeleteRange:
         if self.end <= self.start:
             raise ValueError("end must be greater than start")
         return self
@@ -60,7 +60,7 @@ class SetGrade(BaseModel):
 
 
 PatchOp = Annotated[
-    Union[DeleteRange, AddCaptions, SetOutput, SetClipCrops, SetGrade],
+    DeleteRange | AddCaptions | SetOutput | SetClipCrops | SetGrade,
     Field(discriminator="op"),
 ]
 
@@ -76,7 +76,7 @@ class PatchError(Exception):
         super().__init__("; ".join(f"{i.code}: {i.message}" for i in issues))
 
     @classmethod
-    def from_validation(cls, exc: ValidationError) -> "PatchError":
+    def from_validation(cls, exc: ValidationError) -> PatchError:
         """Convert a pydantic ValidationError on patch ops into a loop-catchable PatchError."""
         issues: list[ValidationIssue] = []
         for err in exc.errors():

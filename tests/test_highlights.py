@@ -2,6 +2,7 @@
 ## WHAT: Segmentation, scoring, windows and reel/summarize tools
 ## RAISES: assertion failures identify the broken rule
 ## CHANGE HERE: Add cases next to the matching behaviour
+import itertools
 import json
 
 from editor.agent.planner import RuleBasedPlanner
@@ -69,7 +70,7 @@ def test_windows_do_not_overlap_and_short_video_kept():
     ws = best_windows(segs, min_s=20, max_s=30, top_n=3)
     assert len(ws) == 3
     ws.sort(key=lambda w: w.s)
-    assert all(a.e <= b.s for a, b in zip(ws, ws[1:]))
+    assert all(a.e <= b.s for a, b in itertools.pairwise(ws))
     short = best_windows([seg(0, 5, 5), seg(5, 10, 5)], min_s=20)
     assert (short[0].s, short[0].e) == (0, 10)
     assert best_windows([], min_s=20) == []
@@ -118,7 +119,7 @@ def make_index():
         {"segments": [{"id": i, "score": 9 if 4 <= i <= 8 else 1, "reason": "r"} for i in range(1, 20)],
          "main_points": [{"id": 5, "point": "p"}]}
     )
-    out, by_llm, total = build_highlights(idx, Fake(reply))
+    out, _, _ = build_highlights(idx, Fake(reply))
     return out
 
 

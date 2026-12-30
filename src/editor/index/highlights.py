@@ -96,7 +96,7 @@ def heuristic_score(seg: Segment) -> float:
 def _extract_json(text: str) -> dict:
     data = extract_json(text, require_braces=True)
     if not isinstance(data, dict):
-        raise ValueError("reply is not a JSON object")
+        raise TypeError("reply is not a JSON object")
     return data
 
 

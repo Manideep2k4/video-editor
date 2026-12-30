@@ -40,7 +40,7 @@ def clean_captions(
         ]
         try:
             reply = client.chat(messages, json_mode=False)
-        except Exception:
+        except Exception:  # noqa: BLE001, S112
             # A cleanup failure must never lose a caption or block the render.
             continue
         lines = [line.strip() for line in reply.splitlines() if line.strip()]

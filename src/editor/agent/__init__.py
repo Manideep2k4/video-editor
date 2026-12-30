@@ -5,8 +5,8 @@
 from .factory import make_planner
 from .llm_planner import FallbackPlanner, LLMPlanner, PlannerError
 from .loop import AgentResult, Step, run_agent
-from .verify import Finding, check_edit
 from .planner import Plan, Planner, RuleBasedPlanner, ToolCall
+from .verify import Finding, check_edit
 
 __all__ = [
     "AgentResult",

@@ -10,12 +10,13 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "space"))
 
-import limits  # noqa: E402
+import limits
 
 
 def test_validate_instruction_and_key():
@@ -158,7 +159,7 @@ def test_analyse_and_render_flow_monkeypatched(tmp_path, monkeypatch):
     class FakeResult:
         planner = "fake"
         clarification = None
-        steps = [types.SimpleNamespace(tool="grade", params={"look": "warm"}, status="applied", note="grade: warm", patch=Patch(ops=[SetGrade(look="warm")]))]
+        steps: ClassVar = [types.SimpleNamespace(tool="grade", params={"look": "warm"}, status="applied", note="grade: warm", patch=Patch(ops=[SetGrade(look="warm")]))]
 
     monkeypatch.setattr(app, "run_agent", lambda *a, **k: FakeResult())
 

@@ -2,7 +2,9 @@
 ## WHAT: Groq words, request shape, retries, chunking, languages and model agreement
 ## RAISES: assertion failures identify the broken rule
 ## CHANGE HERE: Add cases next to the matching behaviour
+import itertools
 import json
+from pathlib import Path
 
 import pytest
 
@@ -23,7 +25,7 @@ def test_parse_words_handles_telugu_and_degenerate_timestamps():
 
 def _t(transport, **kw):
     t = GroqTranscriber("gsk_x", transport=transport, **kw)
-    t._extract_audio = lambda path, out, start=None, end=None: open(out, "wb").write(b"FLAC")
+    t._extract_audio = lambda path, out, start=None, end=None: Path(out).write_bytes(b"FLAC")
     t._chunks = lambda path: [(None, None)]
     return t
 
@@ -82,7 +84,7 @@ def test_plan_chunks_cuts_in_pauses_and_covers_everything():
     pauses = [Span(s=24.0, e=25.0), Span(s=49.5, e=50.5)]
     spans = plan_chunks(70.0, pauses, 25.0)
     assert spans[0][0] == 0.0 and spans[-1][1] == 70.0
-    assert all(a[1] == b[0] for a, b in zip(spans, spans[1:]))
+    assert all(a[1] == b[0] for a, b in itertools.pairwise(spans))
     assert spans[0][1] == 24.5 and spans[1][1] == 50.0
     assert plan_chunks(20.0, [], 25.0) == [(0.0, 20.0)]
 
@@ -94,7 +96,7 @@ def test_plan_chunks_merges_short_chunks_into_a_neighbour():
     pauses = [Span(s=9.5, e=10.0), Span(s=11.5, e=12.0), Span(s=59.0, e=60.0)]
     spans = plan_chunks(60.0, pauses, 10.0)
     assert spans[0][0] == 0.0 and spans[-1][1] == 60.0
-    assert all(a[1] == b[0] for a, b in zip(spans, spans[1:]))
+    assert all(a[1] == b[0] for a, b in itertools.pairwise(spans))
     assert all(e - s >= 3.0 for s, e in spans)
 
 
@@ -104,7 +106,7 @@ def test_chunk_offsets_are_added_to_word_times():
         json.dumps({"words": [{"word": "b", "start": 1.0, "end": 1.2}]}),
     ])
     t = GroqTranscriber("k", transport=lambda *a: (200, next(calls)))
-    t._extract_audio = lambda path, out, start=None, end=None: open(out, "wb").write(b"F")
+    t._extract_audio = lambda path, out, start=None, end=None: Path(out).write_bytes(b"F")
     t._chunks = lambda path: [(0.0, 25.0), (25.0, 50.0)]
     got = t.transcribe("v.mp4")
     assert [(w.w, w.s) for w in got] == [("a", 1.0), ("b", 26.0)]

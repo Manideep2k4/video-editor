@@ -5,20 +5,30 @@
 from .asr import FasterWhisperTranscriber
 from .asr_indic import IndicTranscriber
 from .pipeline import Transcriber, build_index, detect_fillers
-from .schema import AudioClass, Face, FaceTrack, Filler, MainPoint, Segment, MediaIndex, Span, Word
+from .schema import (
+    AudioClass,
+    Face,
+    FaceTrack,
+    Filler,
+    MainPoint,
+    MediaIndex,
+    Segment,
+    Span,
+    Word,
+)
 from .silence import detect_silences, parse_silencedetect
 from .vad import detect_silences_vad, detect_speech_spans, silences_from_speech
 
 __all__ = [
     "AudioClass",
-    "FasterWhisperTranscriber",
-    "IndicTranscriber",
     "Face",
     "FaceTrack",
+    "FasterWhisperTranscriber",
     "Filler",
+    "IndicTranscriber",
     "MainPoint",
-    "Segment",
     "MediaIndex",
+    "Segment",
     "Span",
     "Transcriber",
     "Word",

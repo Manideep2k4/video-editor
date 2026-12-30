@@ -38,7 +38,7 @@ def render_preview(
         crf=28,
         ffmpeg=ffmpeg,
     )
-    done = subprocess.run(cmd, capture_output=True, text=True)
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         detail = "\n".join(line for line in done.stderr.splitlines() if line.strip())[-600:]
         raise RuntimeError(f"preview render failed: {detail}")

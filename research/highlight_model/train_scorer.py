@@ -15,11 +15,10 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch import nn
-from torch.utils.data import DataLoader, Dataset
-
 from data import build_target, load_jsonl
 from model import HighlightScorer
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
 
 ROOT = Path(__file__).resolve().parent
 FEAT_ROOT = ROOT / "data" / "qvh_features"
@@ -107,7 +106,7 @@ def run_eval(preds: list[dict], gt_path: Path, save_path: Path) -> dict:
     env["PYTHONPATH"] = str(cwd) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     proc = subprocess.run([sys.executable, str(EVAL_PY), "--submission_path", str(save_path),
                            "--gt_path", str(gt_path), "--save_path", str(metrics_path)],
-                          capture_output=True, text=True, cwd=str(cwd), env=env)
+                          capture_output=True, text=True, cwd=str(cwd), env=env, check=False)
     if proc.returncode != 0:
         raise RuntimeError((proc.stdout + "\n" + proc.stderr)[-1500:])
     return json.loads(metrics_path.read_text(encoding="utf-8"))

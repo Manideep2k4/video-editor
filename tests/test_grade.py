@@ -7,7 +7,16 @@ import subprocess
 import pytest
 
 from editor.agent.planner import RuleBasedPlanner
-from editor.edl import Edl, Output, Patch, PatchError, SetGrade, SetOutput, apply_patch, validate_edl
+from editor.edl import (
+    Edl,
+    Output,
+    Patch,
+    PatchError,
+    SetGrade,
+    SetOutput,
+    apply_patch,
+    validate_edl,
+)
 from editor.render import GRADES
 from editor.render.ffmpeg import build_command
 from editor.tools import ToolContext, run_tool
@@ -59,7 +68,7 @@ def test_real_ffmpeg_render_each_look(look, tmp_path):
         "output": {"aspect": "16:9", "grade": look},
     })
     cmd = build_command(edl, str(out), preset="ultrafast", crf=28)
-    done = subprocess.run(cmd, capture_output=True, text=True)
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr[-600:]
     assert out.is_file() and out.stat().st_size > 0
 
@@ -83,7 +92,7 @@ def test_grade_with_burned_captions_renders(tmp_path):
     })
     cmd = build_command(edl, str(out), srt_path=str(srt), preset="ultrafast", crf=28)
     assert "[vgraded]subtitles=" in cmd[cmd.index("-filter_complex") + 1]
-    done = subprocess.run(cmd, capture_output=True, text=True)
+    done = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr[-600:]
     assert out.is_file() and out.stat().st_size > 0
 

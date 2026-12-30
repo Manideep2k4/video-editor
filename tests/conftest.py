@@ -14,7 +14,6 @@ from editor.edl import Source, new_edl
 from editor.index import MediaIndex
 from editor.index.schema import Filler, Span, Word
 
-
 needs_ffmpeg = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed"
 )

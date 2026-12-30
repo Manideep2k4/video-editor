@@ -45,7 +45,7 @@ def test_old_index_json_is_not_rewritten_on_load():
 
 
 def test_build_index_applies_timing_cleanup(capsys, monkeypatch):
-    import editor.index.pipeline as pipeline
+    from editor.index import pipeline
 
     monkeypatch.setattr(pipeline, "probe_duration", lambda path: 10.0)
     monkeypatch.setattr(pipeline, "detect_silences", lambda *a, **kw: [Span(s=2.0, e=3.0)])

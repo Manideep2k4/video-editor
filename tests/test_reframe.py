@@ -4,7 +4,15 @@
 ## CHANGE HERE: Add cases next to the matching behaviour
 import pytest
 
-from editor.edl import Crop, Patch, PatchError, SetClipCrops, Source, apply_patch, new_edl
+from editor.edl import (
+    Crop,
+    Patch,
+    PatchError,
+    SetClipCrops,
+    Source,
+    apply_patch,
+    new_edl,
+)
 from editor.index import Face, MediaIndex
 from editor.render.ffmpeg import _caption_style, output_size
 from editor.tools import ToolContext, run_tool
@@ -20,7 +28,7 @@ def _ctx(edl, faces):
 
 def test_vertical_crop_follows_an_off_centre_face():
     edl = _edl()
-    faces = [Face(t=t, cx=0.2, cy=0.4, size=0.2) for t in range(0, 10)]
+    faces = [Face(t=t, cx=0.2, cy=0.4, size=0.2) for t in range(10)]
     patch = run_tool("set_aspect", {"aspect": "9:16"}, _ctx(edl, faces))
     out = apply_patch(edl, patch)
     crop = out.clips[0].crop

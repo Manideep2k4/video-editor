@@ -22,12 +22,12 @@ from ..preview import PreviewResult, inspect_preview
 
 # The user asked for a shorter video, so removing most of it is the point.
 _TRIM_INTENT = re.compile(
-    r"reel|short|highlight|best (part|moment)|trim|summar|\d+\s*(s\b|sec|second|min)", re.I
+    r"reel|short|highlight|best (part|moment)|trim|summar|\d+\s*(s\b|sec|second|min)", re.IGNORECASE
 )
-_CAPTION_INTENT = re.compile(r"caption|subtitle", re.I)
+_CAPTION_INTENT = re.compile(r"caption|subtitle", re.IGNORECASE)
 _ASPECT_INTENT = {
-    "9:16": re.compile(r"reel|vertical|9:16|shorts|tiktok|story|stories|portrait", re.I),
-    "1:1": re.compile(r"square|1:1", re.I),
+    "9:16": re.compile(r"reel|vertical|9:16|shorts|tiktok|story|stories|portrait", re.IGNORECASE),
+    "1:1": re.compile(r"square|1:1", re.IGNORECASE),
 }
 
 

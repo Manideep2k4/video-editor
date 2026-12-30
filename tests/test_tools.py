@@ -2,9 +2,18 @@
 ## WHAT: One example per built-in tool plus tool schemas
 ## RAISES: assertion failures identify the broken rule
 ## CHANGE HERE: Add cases next to the matching behaviour
+import itertools
+
 import pytest
 
-from editor.edl import AddCaptions, DeleteRange, Patch, SetOutput, apply_patch, validate_edl
+from editor.edl import (
+    AddCaptions,
+    DeleteRange,
+    Patch,
+    SetOutput,
+    apply_patch,
+    validate_edl,
+)
 from editor.index import MediaIndex
 from editor.index.schema import Segment, Word
 from editor.render import program_cues
@@ -97,7 +106,7 @@ def test_add_captions_short_captions_never_overlap(edl):
     assert caps[0].end == pytest.approx(1.7)
     assert caps[1].end == pytest.approx(2.3)
     assert caps[2].end == pytest.approx(3.3)
-    assert all(a.end <= b.start for a, b in zip(caps, caps[1:]))
+    assert all(a.end <= b.start for a, b in itertools.pairwise(caps))
 
 
 def test_add_captions_merged_and_extended_captions_respect_max_rules(edl):

@@ -96,6 +96,44 @@ class AddCaptionsParams(BaseModel):
     )
 
 
+def _clip_index_at(clips: list[tuple[float, float]], t: float) -> int | None:
+    for i, (start, end) in enumerate(clips):
+        if start <= t < end:
+            return i
+    return None
+
+
+def _flush_caption_group(
+    raw: list[tuple[Caption, str | None, int, int, float]],
+    group: list,
+    group_lang: str | None,
+    group_clip: int | None,
+    clips: list[tuple[float, float]],
+    limit: float,
+    max_on_screen_s: float,
+    source_id: str,
+) -> None:
+    """Append the pending caption group to `raw` (clamped to source/clip) and clear it."""
+    if not group:
+        return
+    start = group[0].s
+    if start < limit:
+        clip_end = clips[group_clip][1] if group_clip is not None else limit
+        raw.append((
+            Caption(
+                source_id=source_id,
+                start=start,
+                end=min(group[-1].e, start + max_on_screen_s, clip_end, limit),
+                text=" ".join(w.w for w in group),
+            ),
+            group_lang,
+            len(group),
+            group_clip if group_clip is not None else -1,
+            clip_end,
+        ))
+    group.clear()
+
+
 @tool(
     "add_captions",
     "Add word-timed captions, grouped into short lines. Replaces existing captions.",
@@ -115,43 +153,15 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
             (c.start, c.end) for c in ctx.edl.clips if c.source_id == idx.source_id
         )
 
-        def clip_of(t: float) -> int | None:
-            for i, (start, end) in enumerate(clips):
-                if start <= t < end:
-                    return i
-            return None
-
         group: list = []
         group_vis = 0
         group_clip: int | None = None
         group_lang: str | None = None
 
-        def flush() -> None:
-            nonlocal group_vis
-            if not group:
-                return
-            start = group[0].s
-            if start < limit:
-                clip_end = clips[group_clip][1] if group_clip is not None else limit
-                raw.append((
-                    Caption(
-                        source_id=idx.source_id,
-                        start=start,
-                        end=min(group[-1].e, start + p.max_on_screen_s, clip_end, limit),
-                        text=" ".join(w.w for w in group),
-                    ),
-                    group_lang,
-                    len(group),
-                    group_clip if group_clip is not None else -1,
-                    clip_end,
-                ))
-            group.clear()
-            group_vis = 0
-
         for w in idx.words:
             if w.s >= limit:
                 continue
-            current = clip_of(w.s)
+            current = _clip_index_at(clips, w.s)
             if current is None:  # the word sits inside a deleted range
                 continue
             w_vis = visible_len(w.w)
@@ -162,12 +172,19 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
                 or group_vis + 1 + w_vis > max_chars
                 or w.s - group[-1].e > p.max_gap_s
             ):
-                flush()
+                _flush_caption_group(
+                    raw, group, group_lang, group_clip, clips, limit,
+                    p.max_on_screen_s, idx.source_id,
+                )
+                group_vis = 0
             group_vis += w_vis + (1 if group else 0)
             group.append(w)
             group_clip = current
             group_lang = w.lang
-        flush()
+        _flush_caption_group(
+            raw, group, group_lang, group_clip, clips, limit,
+            p.max_on_screen_s, idx.source_id,
+        )
 
     # Avoid flashing a one-word caption for a fraction of a second: merge it
     # into the previous one when they belong together, or hold it slightly
@@ -316,7 +333,12 @@ def _reel_windows(idx, p: SuggestReelParams) -> tuple[list, bool]:
 
 def _visual_rescore(ctx: ToolContext, idx):
     """Blend in CLIP visual scores when a <video>.clip.npz sidecar exists."""
-    from ..index.visual_importance import _GENERIC_QUERY, fuse_highlights, load_sidecar, score_query
+    from ..index.visual_importance import (
+        _GENERIC_QUERY,
+        fuse_highlights,
+        load_sidecar,
+        score_query,
+    )
 
     src = next((s for s in ctx.edl.sources if s.id == idx.source_id), None)
     if src is None:

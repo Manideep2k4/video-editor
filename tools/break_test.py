@@ -182,7 +182,7 @@ def run_process(
             if os.name == "nt":
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                    capture_output=True, timeout=20,
+                    capture_output=True, timeout=20, check=False,
                 )
             try:
                 proc.kill()
@@ -204,12 +204,12 @@ def ffprobe_json(path: Path) -> dict[str, Any] | None:
                 "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,sample_rate,channels:stream_side_data=rotation",
                 "-of", "json", str(path),
             ],
-            capture_output=True, timeout=30,
+            capture_output=True, timeout=30, check=False,
         )
         if done.returncode != 0 or not done.stdout.strip():
             return None
         return json.loads(done.stdout.decode("utf-8", errors="replace"))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -252,7 +252,7 @@ def probe_fixture(path: Path) -> dict[str, Any]:
 def ffmpeg(cmd_tail: list[str], timeout: int = 120) -> None:
     proc = subprocess.run(
         ["ffmpeg", "-y", "-v", "error", *cmd_tail],
-        capture_output=True, timeout=timeout,
+        capture_output=True, timeout=timeout, check=False,
     )
     if proc.returncode != 0:
         raise RuntimeError(
@@ -380,7 +380,7 @@ def check_index_output(idx_path: Path, expected_duration: float | None) -> tuple
     try:
         data = json.loads(idx_path.read_text(encoding="utf-8"))
         dur = float(data["duration_s"])
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return "SILENT_BAD_OUTPUT", f"index JSON unreadable: {one_line(exc)}"
     if dur <= 0:
         return "SILENT_BAD_OUTPUT", f"index duration_s is {dur}"
@@ -504,7 +504,7 @@ def run_fixture_matrix(
                     rej = len(re.findall(r"-> rejected", pr.stdout))
                     if rej:
                         extra_notes.append(f"{rej} tool step(s) rejected")
-                    warns = re.findall(r"^warning: (.+)$", pr.stderr, re.M)
+                    warns = re.findall(r"^warning: (.+)$", pr.stderr, re.MULTILINE)
                     if warns:
                         extra_notes.append(f"stderr warning: {one_line(warns[0], 130)}")
             if extra_notes and cls != "HANG":
@@ -532,7 +532,7 @@ def render_edl_check(edl, out_path: Path) -> tuple[str | None, str, int]:
     cmd = build_command(
         edl, str(out_path), srt_path=srt_path, caption_font="Nirmala UI", quality="fast"
     )
-    proc = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT_S)
+    proc = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT_S, check=False)
     if proc.returncode != 0:
         return "TRACEBACK", f"ffmpeg render failed rc={proc.returncode}: {one_line(proc.stderr.decode('utf-8', 'replace')[-180:])}", max_line
     dur = media_duration(out_path)
@@ -554,13 +554,21 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
     from editor.agent.llm_planner import FallbackPlanner, LLMPlanner
     from editor.agent.loop import run_agent
     from editor.agent.planner import RuleBasedPlanner
-    from editor.edl import DeleteRange, Patch, PatchError, apply_patch, new_edl, validate_edl, Source
+    from editor.edl import (
+        DeleteRange,
+        Patch,
+        PatchError,
+        Source,
+        apply_patch,
+        new_edl,
+        validate_edl,
+    )
     from editor.index import MediaIndex, build_index
     from editor.index.asr_groq import GroqTranscriber
     from editor.index.asr_indic import IndicTranscriber
     from editor.index.pipeline import clean_words
     from editor.index.schema import Span, Word
-    from editor.llm import LLMError, OpenAICompatClient
+    from editor.llm import OpenAICompatClient
 
     # Dedicated 8s fixture: tone with two real silent gaps (2-3s and 5-6s) so cuts/captions both act.
     fx_audio = work / "fixtures_fake" / "fake_tone_gaps.mp4"
@@ -601,7 +609,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
                 "OK" if cap_warned else "SILENT_BAD_OUTPUT",
                 one_line(f"{detail}; cuts={sum(1 for s in res.steps if s.tool == 'cut_silence' and s.status == 'applied')}, captions={len(res.edl.captions)} (zero transcript words), warnings={res.warnings}", 250),
             ))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         on_row(Row("fake: ASR returns no words (injected transcriber)", "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"raised {type(exc).__name__}: {one_line(exc, 160)}"))
 
     # --- 2/3. Telugu and Hindi words with very long lines ---
@@ -642,7 +650,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             )
             cls = bad or ("SILENT_BAD_OUTPUT" if (over_limit or dropped_tokens) else "OK")
             on_row(Row(label, cls, one_line(note, 300)))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             on_row(Row(label, "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"raised {type(exc).__name__}: {one_line(exc, 160)}"))
 
     # --- 4. missing .venv-indic (real CLI subprocess with explicit nonexistent python) ---
@@ -678,7 +686,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             "SILENT_BAD_OUTPUT",
             "worker exited 3 but build_index returned normally without error",
         ))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         from editor.cli_errors import friendly_error_message
 
         mapped = friendly_error_message(exc)
@@ -704,7 +712,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             t = GroqTranscriber(api_key=None, transport=must_not_call, chunk_s=None)
             build_index("v1", str(fx_audio), t, use_vad=False, cache=None, jobs=1)
         on_row(Row("fake: no API key (Groq ASR, fake transport)", "OK", "unexpectedly succeeded without API key"))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         from editor.cli_errors import friendly_error_message
 
         mapped = friendly_error_message(exc)
@@ -749,7 +757,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
         )
         build_index("v1", str(fx_audio), t, use_vad=False, cache=None, jobs=1)
         on_row(Row("fake: HTTP 429 (Groq ASR, fake transport)", "SILENT_BAD_OUTPUT", "all requests 429 yet build_index returned OK"))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         from editor.cli_errors import friendly_error_message
 
         mapped = friendly_error_message(exc)
@@ -781,7 +789,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             bad or "OK",
             one_line(f"{llm_429_calls['n']} fake 429s (sleep stubbed, 0 network) -> FallbackPlanner used '{res.planner}' and completed edit ({detail})", 250),
         ))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         on_row(Row(
             "fake: HTTP 429 (LLM planner, fake transport + FallbackPlanner)",
             "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR",
@@ -802,7 +810,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             else:
                 clips_s = ",".join(f"[{c.start:g},{c.end:g}]" for c in out.clips) or "none"
                 on_row(Row(name, "OK", one_line(f"valid EDL, duration {out.duration_s:.2f}s, clips {clips_s}, version {edl0.version}->{out.version}", 250)))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             from pydantic import ValidationError
 
             if isinstance(exc, PatchError):
@@ -821,6 +829,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
 
     def _zero_len():
         from pydantic import BaseModel
+
         from editor.agent.planner import Plan, ToolCall
         from editor.tools import ToolContext, run_tool
         from editor.tools.registry import _REGISTRY, tool
@@ -894,7 +903,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             cls,
             one_line(f"{detail}; path has spaces ('indic captions with spaces/te hi burned captions.mp4'), SRT has Telugu={has_te} and Devanagari={has_hi}, max SRT line {max_line} visible chars", 280),
         ))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         on_row(Row("fake: Telugu + Hindi captions burned into path with spaces", "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"raised {type(exc).__name__}: {one_line(exc, 180)}"))
 
     # --- Missing ffmpeg/ffprobe on PATH (extra verification of friendly-error rule) ---
@@ -965,7 +974,7 @@ def top5_lines(rows: list[Row] | None = None) -> list[str]:
         f"2. **Groq ASR no-key and HTTP 429 now raise typed `AsrError` mapped to one-line `error:` exit 2**: no more tracebacks on missing `GROQ_API_KEY` or repeated 429 (LLM planner 429 still falls back cleanly via `FallbackPlanner`). Measured: {summary('no API key (Groq ASR')} / {summary('HTTP 429 (Groq ASR')}",
         f"3. **Indic ASR failures are typed `AsrError` and one-line setup hints**: worker crash exits `error:` on 1 stderr line with `see README ASR engines` and exit 2; missing `.venv-indic` prints a 1-line hint plus README pointer. Measured: {summary('Indic worker crash')} / {summary('missing .venv-indic')}",
         f"4. **Indic words measured by visible characters; captions chunked and wrapped**: `clean_words` keeps combining-mark-heavy words unless visible length >40 or a repeated-char glitch; `add_captions` respects word and visible-char budgets and `to_srt` wraps at word boundaries into at most 2 lines. Measured: {summary('Telugu very long')} / {summary('Hindi very long')}",
-        f"5. **`DeleteRange`/`PatchError` edge cases and space-path Indic render**: `ValidationError` from tool-built patch ops is converted to `PatchError` inside `run_tool`/`_execute` so the loop rejects and keeps the timeline; cuts fully outside a source raise `PatchError`; no-op patches do not bump `edl.version`. Indic burned-in captions render into a directory and filename containing spaces.",
+        "5. **`DeleteRange`/`PatchError` edge cases and space-path Indic render**: `ValidationError` from tool-built patch ops is converted to `PatchError` inside `run_tool`/`_execute` so the loop rejects and keeps the timeline; cuts fully outside a source raise `PatchError`; no-op patches do not bump `edl.version`. Indic burned-in captions render into a directory and filename containing spaces.",
         "",
     ]
 

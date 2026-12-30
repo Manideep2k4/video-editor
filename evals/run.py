@@ -85,7 +85,7 @@ def _render_info(path: Path) -> dict:
         ],
         capture_output=True,
         text=True,
-        cwd=ROOT,
+        cwd=ROOT, check=False,
     )
     if scan.returncode == 0:
         info["frozen_spans"] = _pairs(scan.stderr, "freeze_start", "freeze_end")
@@ -101,7 +101,7 @@ def _render_info(path: Path) -> dict:
             ],
             capture_output=True,
             text=True,
-            cwd=ROOT,
+            cwd=ROOT, check=False,
         )
         match = re.search(r"mean_volume:\s*(-?[\d.]+|-?inf) dB", level.stderr)
         if match:
@@ -143,7 +143,7 @@ def run_case(case: dict, _fixtures: dict) -> dict:
         str(out),
         srt_path=str(srt) if result.edl.captions else None,
     )
-    rendered = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+    rendered = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, check=False)
     if rendered.returncode != 0:
         return {
             "id": case["id"],

@@ -6,12 +6,11 @@ import json
 from types import SimpleNamespace as NS
 
 import pytest
+from conftest import needs_ffmpeg
 
 from editor.index import FasterWhisperTranscriber, MediaIndex, build_index
-from editor.index.asr import VERBATIM_PROMPT
 from editor.index.__main__ import main
-
-from conftest import needs_ffmpeg
+from editor.index.asr import VERBATIM_PROMPT
 
 
 class FakeModel:

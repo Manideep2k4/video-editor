@@ -45,7 +45,7 @@ def get(root: Path, key: str) -> Any | None:
     path = _entry_path(root, key)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     if not isinstance(data, dict) or data.get("key") != key:
         return None
@@ -60,5 +60,5 @@ def put(root: Path, key: str, value: Any) -> Path | None:
         tmp.write_text(json.dumps({"key": key, "value": value}, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
         return path
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None

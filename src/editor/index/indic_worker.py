@@ -187,12 +187,12 @@ def _run(args: argparse.Namespace) -> dict:
         if use_cuda:
             try:
                 model = load_and_warm(True)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 model = None
                 gc.collect()
                 try:
                     torch.cuda.empty_cache()
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
                 use_cuda = False
         if model is None:
@@ -228,7 +228,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         payload = _run(args)
-    except Exception as exc:  # one-line failure contract; never leak tracebacks or tokens
+    # one-line failure contract; never leak tracebacks or tokens
+    except Exception as exc:  # noqa: BLE001
         print(f"indic_worker failed: {_one_line(f'{type(exc).__name__}: {exc}')}", file=sys.stderr)
         return 1
 

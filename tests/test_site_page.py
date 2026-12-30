@@ -121,7 +121,7 @@ def test_no_scripts_or_external_loads_or_secrets() -> None:
     for tag, attrs in inspector.tags:
         for key in ("src", "href", "srcset", "action", "data"):
             val = attrs.get(key)
-            if val and (val.startswith("http://") or val.startswith("https://")):
+            if val and val.startswith(("http://", "https://")):
                 assert val == REPO_URL
             if key == "src" and tag == "video":
                 assert val == "demo.mp4"

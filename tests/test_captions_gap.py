@@ -2,11 +2,11 @@
 ## WHAT: Caption length, transcript gap and Whisper loop cleanup
 ## RAISES: assertion failures identify the broken rule
 ## CHANGE HERE: Add cases next to the matching behaviour
+from editor.edl import Source, new_edl
 from editor.index import MediaIndex, Word
 from editor.index.pipeline import transcript_gap
 from editor.index.schema import Span
 from editor.tools import ToolContext, run_tool
-from editor.edl import Source, new_edl
 
 
 def test_captions_never_outstay_max_on_screen():

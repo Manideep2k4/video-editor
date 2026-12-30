@@ -49,7 +49,7 @@ def _probe_audio(path: str, ffmpeg: str) -> tuple[int, int] | None:
              "stream=sample_rate,channels", "-of", "json", path],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=10, check=False,
         )
         stream = json.loads(done.stdout)["streams"][0]
         return int(stream["sample_rate"]), int(stream["channels"])

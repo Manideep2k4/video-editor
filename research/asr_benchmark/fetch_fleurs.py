@@ -14,7 +14,6 @@ on the Hub using huggingface_hub + pyarrow (no torchcodec needed).
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import subprocess
 import sys
@@ -60,14 +59,14 @@ def _try_streaming(config: str, n: int) -> list[dict] | None:
             if len(rows) >= n:
                 return rows
         return rows or None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"streaming failed for {config}: {type(exc).__name__}: {str(exc)[:160]}", file=sys.stderr)
         return None
 
 
 def _parquet_rows(config: str, n: int) -> list[dict]:
-    from huggingface_hub import HfApi, hf_hub_download
     import pyarrow.parquet as pq
+    from huggingface_hub import HfApi, hf_hub_download
 
     files = sorted(
         f for f in HfApi().list_repo_files("google/fleurs", repo_type="dataset")

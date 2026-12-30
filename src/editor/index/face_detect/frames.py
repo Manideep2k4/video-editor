@@ -23,7 +23,7 @@ def scaled_size(
             "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path),
         ],
         capture_output=True,
-        text=True,
+        text=True, check=False,
     )
     try:
         sw, sh = (int(v) for v in done.stdout.strip().replace(",", " ").split()[:2])

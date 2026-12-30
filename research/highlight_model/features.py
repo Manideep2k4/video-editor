@@ -34,8 +34,6 @@ def build_cache() -> None:
     recs = load_jsonl(DATA_ROOT / "highlight_train_release.jsonl") + load_jsonl(DATA_ROOT / "highlight_val_release.jsonl")
     vids = sorted({r["vid"] for r in recs})
     qids = sorted({int(r["qid"]) for r in recs})
-    vid_idx = {v: i for i, v in enumerate(vids)}
-    qid_idx = {q: i for i, q in enumerate(qids)}
     nv, nq = len(vids), len(qids)
     print(f"cache build: {nv} vids, {nq} qids", flush=True)
     CACHE.mkdir(parents=True, exist_ok=True)
