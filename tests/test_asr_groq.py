@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from editor.errors import AsrError
 from editor.index.asr_groq import GroqTranscriber, parse_words
 from editor.llm import LLMError
 
@@ -43,9 +44,12 @@ def test_request_shape_and_response():
         assert needle in body
 
 
-@pytest.mark.parametrize("status,msg", [(429, "rate limited"), (401, "rejected"), (500, "failed")])
-def test_errors_are_clear(status, msg):
-    with pytest.raises(LLMError, match=msg):
+@pytest.mark.parametrize(
+    "status,exc_type,msg",
+    [(429, AsrError, "rate limited"), (401, LLMError, "rejected"), (500, LLMError, "failed")],
+)
+def test_errors_are_clear(status, exc_type, msg):
+    with pytest.raises(exc_type, match=msg):
         _t(lambda *a: (status, "nope")).transcribe("v.mp4")
 
 
@@ -67,7 +71,7 @@ def test_rate_limit_is_retried_with_retry_after():
 def test_missing_key(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("EDITOR_LLM_API_KEY", raising=False)
-    with pytest.raises(LLMError, match="GROQ_API_KEY"):
+    with pytest.raises(AsrError, match="Groq transcription needs GROQ_API_KEY: put it in .env"):
         GroqTranscriber(None).transcribe("v.mp4")
 
 

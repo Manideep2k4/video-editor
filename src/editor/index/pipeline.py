@@ -17,10 +17,12 @@ Next steps, in order:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from typing import Protocol
 
+from ..text import visible_len
 from .schema import AudioClass, Filler, MediaIndex, Span, Word
 from .silence import detect_silences
 
@@ -47,14 +49,23 @@ def _norm(token: str) -> str:
     return token.strip().lower().strip(".,!?;:\"'")
 
 
+_REPEATED_CHAR_RE = re.compile(r"(.)\1{7,}")
+
+
+def _is_junk_token(token: str) -> bool:
+    # Visible length ignores Indic vowel signs / viramas (Mn, Mc, Me) and ZWJ, so long
+    # Telugu/Hindi words are not dropped by raw code-point count.
+    return visible_len(token) > 40 or bool(_REPEATED_CHAR_RE.search(token))
+
+
 def clean_words(words: list[Word]) -> list[Word]:
     """Remove Whisper's looping hallucinations from a transcript.
 
-    - a token longer than 24 characters is junk, drop it
+    - a token with visible length > 40 (or a repeated-character glitch) is junk, drop it
     - the same word repeated more than 3 times in a row keeps only 3
     - a 2-4 word phrase repeated 3+ times in a row keeps only 2 copies
     """
-    words = [w for w in words if len(w.w) <= 24]
+    words = [w for w in words if not _is_junk_token(w.w)]
 
     out: list[Word] = []
     run = 0

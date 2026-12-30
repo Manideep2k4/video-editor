@@ -1,7 +1,7 @@
 ## WHY: Keep one deterministic plan/run/verify/repair path for every caller
 ## WHAT: run_agent applies tool patches, validates each version and verifies before render
-## RAISES: ToolError or PatchError from tools/patches; findings are reported, not raised
-## CHANGE HERE: Step order, retry policy and AgentResult shape
+## RAISES: tool/patch errors become rejected Steps; findings/warnings are reported, not raised
+## CHANGE HERE: Step order, retry policy, over-removal guard and AgentResult shape
 """The agent loop: plan, run tools, validate each patch, then verify the result.
 
 After the tools run, verify.check_edit compares the edit with the request. With
@@ -9,6 +9,8 @@ verify_preview=True it also renders a cheap proxy and checks it for freezes, bla
 frames, missing audio and caption range. The planner is asked once more when either
 check finds a problem; the retry replaces the first result only if its
 (error, warning) score is strictly lower, so the loop can never make things worse.
+If `over_removal` still stands after repair (and intent is not trim/shorter), the
+cut step is skipped (unless allow_large_cut=True) and reported as a warning.
 
 TODO: have a VLM look at frames of the result, and ask a clarifying question when the
 intent is ambiguous.
@@ -20,14 +22,16 @@ import tempfile
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from ..edl import Edl, Patch, PatchError, apply_patch
+from ..edl import DeleteRange, Edl, Patch, PatchError, apply_patch
 from ..index import MediaIndex
 from ..preview import PreviewResult, render_preview
 from ..tools import ToolContext, ToolError, run_tool
 from .planner import Plan, Planner
 from .verify import (
+    _CAPTION_INTENT,
+    _TRIM_INTENT,
     PREVIEW_FINDING_CODES,
     Finding,
     check_edit,
@@ -40,7 +44,7 @@ from .verify import (
 class Step(BaseModel):
     tool: str
     params: dict
-    status: Literal["applied", "no_change", "rejected"]
+    status: Literal["applied", "no_change", "rejected", "skipped"]
     note: str = ""
     ops: int = 0
     error: str = ""
@@ -55,6 +59,7 @@ class AgentResult(BaseModel):
     findings: list[Finding] = []  # what verification found in the final edit
     repaired: bool = False  # True when a second attempt replaced the first
     preview: PreviewResult | None = None  # metadata from the cheap proxy render
+    warnings: list[str] = []  # user-facing warnings (printed as `warning: ...` by the CLI)
 
 
 def _checks(
@@ -92,6 +97,94 @@ def _should_repair(findings: list[Finding]) -> bool:
     return any(f.code in PREVIEW_FINDING_CODES for f in findings)
 
 
+def _has_over_removal(findings: list[Finding]) -> bool:
+    return any(f.severity == "error" and f.code == "over_removal" for f in findings)
+
+
+def _replay_applied(edl: Edl, steps: list[Step], skip_ids: set[int]) -> Edl:
+    current = edl
+    for i, step in enumerate(steps):
+        if i in skip_ids or step.status != "applied" or step.patch is None or not step.patch.ops:
+            continue
+        try:
+            current = apply_patch(current, step.patch)
+        except PatchError:
+            # A later patch computed on the cut timeline may not fit without the cut
+            # (e.g. SetClipCrops crop count); keep the timeline without that patch.
+            continue
+    return current
+
+
+def _step_removal_ratio(edl: Edl, step: Step, fallback: float) -> float:
+    if edl.duration_s <= 0 or step.patch is None:
+        return fallback
+    try:
+        after_d = apply_patch(edl, step.patch).duration_s
+    except PatchError:
+        return fallback
+    return max(0.0, 1.0 - after_d / edl.duration_s)
+
+
+def _skip_over_removing_cuts(
+    intent: str,
+    edl: Edl,
+    current: Edl,
+    steps: list[Step],
+    findings: list[Finding],
+    indexes: dict[str, MediaIndex],
+) -> tuple[Edl, list[Step], list[Finding], list[str]]:
+    """Drop cut steps causing unresolved over_removal; return kept timeline + warnings."""
+    if _TRIM_INTENT.search(intent) or not _has_over_removal(findings):
+        return current, steps, findings, []
+    overall_removed = (
+        max(0.0, 1.0 - current.duration_s / edl.duration_s) if edl.duration_s > 0 else 0.0
+    )
+    ratios = {
+        i: _step_removal_ratio(edl, s, overall_removed)
+        for i, s in enumerate(steps)
+        if s.status == "applied"
+        and s.patch is not None
+        and any(isinstance(op, DeleteRange) for op in s.patch.ops)
+    }
+    if not ratios:
+        return current, steps, findings, []
+
+    skipped_ids: set[int] = set()
+    cand, cand_findings = current, findings
+    for idx in sorted(ratios, key=lambda i: ratios[i], reverse=True):
+        skipped_ids.add(idx)
+        cand = _replay_applied(edl, steps, skipped_ids)
+        cand_findings = check_edit(intent, edl, cand, indexes)
+        if not _has_over_removal(cand_findings):
+            break
+
+    warnings: list[str] = []
+    new_steps: list[Step] = []
+    for i, s in enumerate(steps):
+        if i in skipped_ids:
+            body = (
+                f"skipped '{s.tool}': it would remove {ratios[i]:.0%} of the video "
+                "(mostly non-speech). Re-run with --allow-large-cut to apply."
+            )
+            warnings.append(body)
+            s = s.model_copy(update={"status": "skipped", "error": body})
+        new_steps.append(s)
+    return cand, new_steps, cand_findings, warnings
+
+
+def _no_speech_caption_warnings(
+    intent: str, plan_calls: list, steps: list[Step], indexes: dict[str, MediaIndex], after: Edl
+) -> list[str]:
+    if after.captions or any(i.words for i in indexes.values()):
+        return []
+    asked = (
+        bool(_CAPTION_INTENT.search(intent))
+        or any(getattr(c, "name", None) == "add_captions" for c in plan_calls)
+        or any(s.tool == "add_captions" for s in steps)
+    )
+    return ["no speech found; captions not added"] if asked else []
+
+
 def run_agent(
     intent: str,
     edl: Edl,
@@ -101,6 +194,7 @@ def run_agent(
     max_repairs: int = 1,
     verify_preview: bool = False,
     preview_dir: str | Path | None = None,
+    allow_large_cut: bool = False,
 ) -> AgentResult:
     plan = planner.plan(intent, edl, indexes)
     if not plan.calls:
@@ -113,6 +207,7 @@ def run_agent(
                 "silences, remove filler words, add captions, or make it vertical."
             ),
             planner=plan.source,
+            warnings=_no_speech_caption_warnings(intent, plan.calls, [], indexes, edl),
         )
 
     tmp: tempfile.TemporaryDirectory[str] | None = None
@@ -149,6 +244,16 @@ def run_agent(
             else:
                 break
 
+        warnings: list[str] = []
+        if not allow_large_cut:
+            current, steps, findings, cut_warnings = _skip_over_removing_cuts(
+                intent, edl, current, steps, findings, indexes
+            )
+            if cut_warnings:
+                warnings.extend(cut_warnings)
+                preview = None
+        warnings.extend(_no_speech_caption_warnings(intent, plan.calls, steps, indexes, current))
+
         return AgentResult(
             edl=current,
             steps=steps,
@@ -157,6 +262,7 @@ def run_agent(
             findings=findings,
             repaired=repaired,
             preview=preview,
+            warnings=warnings,
         )
     finally:
         if tmp is not None:
@@ -172,9 +278,19 @@ def _execute(
         ctx = ToolContext(edl=current, indexes=indexes, intent=intent)
         try:
             patch = run_tool(call.name, call.params, ctx)
-        except ToolError as exc:
+        except (ToolError, PatchError) as exc:
             steps.append(
                 Step(tool=call.name, params=call.params, status="rejected", error=str(exc))
+            )
+            continue
+        except ValidationError as exc:
+            steps.append(
+                Step(
+                    tool=call.name,
+                    params=call.params,
+                    status="rejected",
+                    error=str(PatchError.from_validation(exc)),
+                )
             )
             continue
 

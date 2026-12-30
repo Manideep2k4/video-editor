@@ -153,6 +153,10 @@ def main(argv: list[str] | None = None) -> int:
         "--clean-captions", action="store_true",
         help="proofread caption spelling with the configured LLM (off by default; may be wrong)",
     )
+    parser.add_argument(
+        "--allow-large-cut", action="store_true",
+        help="allow cuts that remove over half the video even when not asked for a shorter edit",
+    )
     parser.add_argument("--verbose", action="store_true", help="log raw model replies")
     args = parser.parse_args(argv)
 
@@ -221,7 +225,10 @@ def _run(args: argparse.Namespace) -> int:
         {index.source_id: index},
         planner,
         verify_preview=bool(args.render and not args.no_verify_preview),
+        allow_large_cut=args.allow_large_cut,
     )
+    for w in result.warnings:
+        print(f"warning: {w}", file=sys.stderr)
     if args.clean_captions:
         _clean_caption_texts(result.edl)
 

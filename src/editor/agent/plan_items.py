@@ -20,6 +20,8 @@ class PlanItem(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
     seconds_saved: float = 0.0
     patch: Patch
+    selected: bool = True
+    flagged: bool = False
 
 
 class SelectedEdl(Edl):
@@ -67,20 +69,30 @@ def _label(tool: str, args: dict[str, Any], patch: Patch, note: str) -> str:
 
 
 def plan_items(edl_before: Edl, steps: list[Any]) -> list[PlanItem]:
-    """Describe each applied step and its time saving, replaying patches in order."""
+    """Describe steps and time savings; skipped/guarded steps are flagged, not selected."""
     current = edl_before
     items: list[PlanItem] = []
     for n, step in enumerate(steps, 1):
+        status = str(_get(step, "status", "applied") or "applied")
+        flagged = bool(_get(step, "flagged", False)) or status == "skipped"
+        if status in ("rejected", "no_change") and not flagged:
+            continue
         tool = str(_get(step, "tool", ""))
         args = dict(_get(step, "params") or _get(step, "args") or {})
         patch = _step_patch(step, tool, args)
         if patch is None or not patch.ops:
             continue
         before = current.duration_s
-        current = apply_patch(current, patch)
-        saved = max(0.0, before - current.duration_s) if any(
-            isinstance(op, DeleteRange) for op in patch.ops
-        ) else 0.0
+        saved = 0.0
+        if not flagged:
+            try:
+                current = apply_patch(current, patch)
+            except PatchError:
+                flagged = True
+            else:
+                saved = max(0.0, before - current.duration_s) if any(
+                    isinstance(op, DeleteRange) for op in patch.ops
+                ) else 0.0
         items.append(
             PlanItem(
                 id=f"step-{n}",
@@ -89,6 +101,8 @@ def plan_items(edl_before: Edl, steps: list[Any]) -> list[PlanItem]:
                 args=args,
                 seconds_saved=round(saved, 6),
                 patch=patch,
+                selected=not flagged and bool(_get(step, "selected", True)),
+                flagged=flagged,
             )
         )
     return items

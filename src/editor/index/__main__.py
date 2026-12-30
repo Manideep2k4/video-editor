@@ -172,7 +172,7 @@ def _build_indic_transcriber(args: argparse.Namespace):
             decoder=args.decoder,
             python=args.indic_python,
         )
-    except (ValueError, RuntimeError) as exc:
+    except ValueError as exc:
         print(f"indic ASR error: {exc}", file=sys.stderr)
         raise _CliExit(2) from None
 
@@ -283,8 +283,6 @@ def _build_cache_params(
 def _run_build_index(
     args: argparse.Namespace, transcriber, classifier, cache_mod, cache_params: dict, visual_job
 ):
-    if transcriber is not None:
-        print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     # run visual sidecar in parallel with the main index stages when jobs>1
     from concurrent.futures import ThreadPoolExecutor
 

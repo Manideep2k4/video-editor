@@ -1,5 +1,5 @@
 ## WHY: Bad input paths and missing ffmpeg/ffprobe must not dump Python tracebacks in CLIs
-## WHAT: Maps only missing/unreadable input and missing ffmpeg/ffprobe failures to one-line messages
+## WHAT: Maps AsrError and missing/unreadable input or ffmpeg/ffprobe failures to one-line messages
 ## RAISES: FriendlyCliError from explicit checks; friendly_error_message returns None for other errors
 ## CHANGE HERE: Which exception types count as user-facing input/tool errors
 """One-line CLI errors (exit code 2) for missing/unreadable input and missing ffmpeg/ffprobe."""
@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+
+from .errors import AsrError
 
 TOOLS = ("ffmpeg", "ffprobe")
 INSTALL_HINT = "install ffmpeg (which provides ffmpeg and ffprobe) and make sure it is on PATH"
@@ -60,10 +62,12 @@ def _cmd_tool(exc: subprocess.CalledProcessError) -> str:
 
 
 def friendly_error_message(exc: BaseException, *, input_path: str | None = None) -> str | None:
-    """One-line message for missing/unreadable input or missing ffmpeg/ffprobe, else None.
+    """One-line message for ASR errors, missing/unreadable input or missing ffmpeg/ffprobe, else None.
 
     Returning None leaves unrelated exceptions untouched so real bugs still surface.
     """
+    if isinstance(exc, AsrError):
+        return one_line(exc, limit=500)
     if isinstance(exc, FriendlyCliError):
         return one_line(exc)
 

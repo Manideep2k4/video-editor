@@ -1,6 +1,6 @@
 ## WHY: Add IndicConformer ASR without mixing its GPU/torch stack into the main venv
 ## WHAT: VAD-slices 16 kHz mono audio and transcribes pieces in one .venv-indic worker call
-## RAISES: ValueError for unbenchmarked language/decoder; RuntimeError for missing venv or worker errors
+## RAISES: ValueError for unbenchmarked language/decoder; AsrError (a RuntimeError) for venv/worker errors
 ## CHANGE HERE: Span merge/split rules, worker command contract and approximate word timing
 """IndicConformer transcriber running in a separate `.venv-indic` (stage A: one language per file).
 
@@ -23,6 +23,7 @@ import wave
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..errors import AsrError
 from . import vad
 from .align_text import normalise_token
 from .schema import Word
@@ -35,15 +36,8 @@ MIN_WORD_S = 0.02
 WORKER_PATH = Path(__file__).resolve().with_name("indic_worker.py")
 
 VENV_SETUP_HINT = (
-    "Create a separate .venv-indic (Python 3.10) — never install into the main venv and never commit it:\n"
-    "  python -m venv .venv-indic\n"
-    "  .venv-indic/Scripts/python -m pip install --index-url https://download.pytorch.org/whl/cu121 "
-    "torch==2.5.1+cu121 torchaudio==2.5.1+cu121\n"
-    "  .venv-indic/Scripts/python -m pip install transformers==4.46.3 onnxruntime-gpu==1.20.0 "
-    "numpy==1.26.4 soundfile==0.14.0 onnx==1.20.1 huggingface-hub==0.26.5\n"
-    "(CPU-only: install torch==2.5.1 torchaudio==2.5.1 from PyPI and onnxruntime==1.20.0 instead.)\n"
-    "Run from the repo root so ./.venv-indic is found, or pass --indic-python / python=... or set "
-    "EDITOR_INDIC_PYTHON to that interpreter."
+    "Run python -m venv .venv-indic (Python 3.10) in the repo root "
+    "(or set --indic-python / EDITOR_INDIC_PYTHON); see README ASR engines"
 )
 
 
@@ -56,30 +50,22 @@ def _python_exists(candidate: str) -> bool:
 
 
 def _resolve_python(python: str | None, worker_cmd: Sequence[str] | None) -> str | None:
-    """Resolve the .venv-indic interpreter per spec; RuntimeError if missing/invalid."""
+    """Resolve the .venv-indic interpreter per spec; AsrError if missing/invalid."""
     if worker_cmd is not None:
         # Test hook replaces the whole subprocess command: only validate an explicit
         # python argument; ambient EDITOR_INDIC_PYTHON is irrelevant in that case.
         if python is not None and not _python_exists(python):
-            raise RuntimeError(
-                f"Indic ASR python interpreter not found: {python!r}. {VENV_SETUP_HINT}"
-            )
+            raise AsrError(f"Indic ASR python not found: {python}. {VENV_SETUP_HINT}")
         return None
     explicit = python or os.environ.get("EDITOR_INDIC_PYTHON") or None
     if explicit is not None:
         if not _python_exists(explicit):
-            raise RuntimeError(
-                f"Indic ASR python interpreter not found: {explicit!r}. {VENV_SETUP_HINT}"
-            )
+            raise AsrError(f"Indic ASR python not found: {explicit}. {VENV_SETUP_HINT}")
         return explicit
     for rel in (Path(".venv-indic/Scripts/python.exe"), Path(".venv-indic/bin/python")):
         if rel.is_file():
             return str(rel.resolve())
-    raise RuntimeError(
-        "Indic ASR python not found (neither ./.venv-indic/Scripts/python.exe, "
-        "./.venv-indic/bin/python nor EDITOR_INDIC_PYTHON is set and usable). "
-        + VENV_SETUP_HINT
-    )
+    raise AsrError("Indic ASR .venv-indic python not found. " + VENV_SETUP_HINT)
 
 
 def _merge_spans(
@@ -171,7 +157,7 @@ def _parse_worker_json(stdout: str) -> dict:
                 continue
             if isinstance(data, dict):
                 return data
-    raise RuntimeError("Indic ASR worker did not print a JSON object on stdout")
+    raise AsrError("Indic ASR worker did not print a JSON object on stdout; see README ASR engines")
 
 
 class IndicTranscriber:
@@ -197,7 +183,7 @@ class IndicTranscriber:
         self.decoder = str(decoder)
         self.worker_cmd = [str(c) for c in worker_cmd] if worker_cmd is not None else None
         if self.worker_cmd is None and not WORKER_PATH.is_file():
-            raise RuntimeError(f"Indic ASR worker script missing at {WORKER_PATH}. {VENV_SETUP_HINT}")
+            raise AsrError(f"Indic ASR worker script missing at {WORKER_PATH}. {VENV_SETUP_HINT}")
         self.python = _resolve_python(python, self.worker_cmd)
         self.timeout = 3600.0
 
@@ -251,21 +237,26 @@ class IndicTranscriber:
                     env=env,
                 )
             except subprocess.TimeoutExpired as exc:
-                raise RuntimeError(f"Indic ASR worker timed out after {self.timeout:.0f}s") from exc
+                raise AsrError(
+                    f"Indic ASR worker timed out after {self.timeout:.0f}s; see README ASR engines"
+                ) from exc
             except OSError as exc:
-                raise RuntimeError(
-                    f"Indic ASR worker could not be started ({_one_line(exc)}). {VENV_SETUP_HINT}"
+                raise AsrError(
+                    f"Indic ASR worker could not be started ({_one_line(exc, 200)}); "
+                    "see README ASR engines"
                 ) from exc
 
             if proc.returncode != 0:
                 lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()]
                 detail = lines[-1] if lines else f"no stderr (exit {proc.returncode})"
-                raise RuntimeError(f"Indic ASR worker failed: {_one_line(detail)}")
+                raise AsrError(
+                    f"Indic ASR worker failed: {_one_line(detail, 200)}; see README ASR engines"
+                )
 
             payload = _parse_worker_json(proc.stdout or "")
             results = payload.get("results")
             if not isinstance(results, list):
-                raise RuntimeError("Indic ASR worker JSON is missing a 'results' list")  # noqa: TRY004
+                raise AsrError("Indic ASR worker JSON is missing a 'results' list; see README ASR engines")
 
             by_wav: dict[str, str] = {}
             for item in results:

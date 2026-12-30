@@ -132,8 +132,9 @@ def is_traced_exception(exc: BaseException) -> bool:
     from pydantic import ValidationError
 
     from editor.edl import PatchError
+    from editor.errors import AsrError
 
-    return not isinstance(exc, (PatchError, ValidationError))
+    return not isinstance(exc, (PatchError, ValidationError, AsrError))
 
 
 def make_offline_env(pythonpath_dir: Path, extra: dict[str, str] | None = None, bare_path: str | None = None) -> dict[str, str]:
@@ -503,6 +504,9 @@ def run_fixture_matrix(
                     rej = len(re.findall(r"-> rejected", pr.stdout))
                     if rej:
                         extra_notes.append(f"{rej} tool step(s) rejected")
+                    warns = re.findall(r"^warning: (.+)$", pr.stderr, re.M)
+                    if warns:
+                        extra_notes.append(f"stderr warning: {one_line(warns[0], 130)}")
             if extra_notes and cls != "HANG":
                 cause = f"{cause} [{'; '.join(extra_notes)}]"
             on_row(Row(f"{fx.name} -> edit/render \"{instruction}\"", cls, one_line(cause, 280)))
@@ -511,7 +515,9 @@ def run_fixture_matrix(
 def render_edl_check(edl, out_path: Path) -> tuple[str | None, str, int]:
     """Render a library-produced EDL with ffmpeg and run SILENT_BAD_OUTPUT checks."""
     from editor.render import build_command, to_srt
+    from editor.text import visible_len
 
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     srt_path = None
     max_line = 0
     if edl.captions:
@@ -522,8 +528,7 @@ def render_edl_check(edl, out_path: Path) -> tuple[str | None, str, int]:
             ln for ln in srt_text.splitlines()
             if ln.strip() and "-->" not in ln and not ln.strip().isdigit()
         ]
-        max_line = max((len(ln) for ln in text_lines), default=0)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+        max_line = max((visible_len(ln) for ln in text_lines), default=0)
     cmd = build_command(
         edl, str(out_path), srt_path=srt_path, caption_font="Nirmala UI", quality="fast"
     )
@@ -536,7 +541,7 @@ def render_edl_check(edl, out_path: Path) -> tuple[str | None, str, int]:
         return "SILENT_BAD_OUTPUT", f"rendered output missing or zero duration ({dur})", max_line
     if abs(dur - expected) > max(0.75, 0.15 * expected):
         return "SILENT_BAD_OUTPUT", f"rendered {dur:.2f}s far from EDL {expected:.2f}s", max_line
-    return None, f"rendered {dur:.2f}s (EDL {expected:.2f}s, {len(edl.captions)} captions, max SRT line {max_line} chars)", max_line
+    return None, f"rendered {dur:.2f}s (EDL {expected:.2f}s, {len(edl.captions)} captions, max SRT line {max_line} visible chars)", max_line
 
 
 def _fresh_edl(duration_s: float, source_path: Path):
@@ -590,10 +595,11 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
         if bad:
             on_row(Row("fake: ASR returns no words (injected transcriber)", bad, detail))
         else:
+            cap_warned = "no speech found; captions not added" in res.warnings
             on_row(Row(
                 "fake: ASR returns no words (injected transcriber)",
-                "OK",
-                one_line(f"{detail}; cuts={sum(1 for s in res.steps if s.tool == 'cut_silence' and s.status == 'applied')}, captions=0 despite 'add captions' in prompt (no words -> add_captions no_change)", 250),
+                "OK" if cap_warned else "SILENT_BAD_OUTPUT",
+                one_line(f"{detail}; cuts={sum(1 for s in res.steps if s.tool == 'cut_silence' and s.status == 'applied')}, captions={len(res.edl.captions)} (zero transcript words), warnings={res.warnings}", 250),
             ))
     except Exception as exc:
         on_row(Row("fake: ASR returns no words (injected transcriber)", "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"raised {type(exc).__name__}: {one_line(exc, 160)}"))
@@ -618,20 +624,24 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             ]
             t = _FakeTranscriber(raw_words)
             idx = build_index("v1", str(fx_audio), t, use_vad=False, cache=None, jobs=1)
+            from editor.text import visible_len
+
             kept_set = {w.w for w in clean_words(raw_words)}
             dropped_tokens = [w.w for w in raw_words if w.w not in kept_set]
-            dropped_lens = [len(tok) for tok in dropped_tokens]
+            dropped_vis = [visible_len(tok) for tok in dropped_tokens]
             res = run_agent(
                 "cut the pauses and add captions", _fresh_edl(fx_dur, fx_audio), {"v1": idx},
                 RuleBasedPlanner(),
             )
             bad, detail, max_line = render_edl_check(res.edl, work / "fakes" / f"long_{lang}.mp4")
+            over_limit = max_line > 32
             note = (
-                f"{detail}; clean_words silently dropped {len(dropped_tokens)}/{len(raw_words)} tokens "
-                f"solely for >24 code points (dropped code-point lengths {dropped_lens}); "
-                f"add_captions groups by word count only (no char wrap) -> {max_line}-char single SRT line"
+                f"{detail}; clean_words dropped {len(dropped_tokens)}/{len(raw_words)} tokens "
+                f"(only >40 visible chars or char glitches; dropped visible lens {dropped_vis}); "
+                f"add_captions chunks by words+visible chars and to_srt wraps -> max SRT line {max_line} visible chars (limit 32)"
             )
-            on_row(Row(label, bad or "OK", one_line(note, 300)))
+            cls = bad or ("SILENT_BAD_OUTPUT" if (over_limit or dropped_tokens) else "OK")
+            on_row(Row(label, cls, one_line(note, 300)))
         except Exception as exc:
             on_row(Row(label, "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"raised {type(exc).__name__}: {one_line(exc, 160)}"))
 
@@ -647,7 +657,7 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
     )
     cls = classify_process(pr.rc, pr.stdout, pr.stderr, pr.timed_out)
     n_err_lines = len([ln for ln in pr.stderr.splitlines() if ln.strip()])
-    hint_note = "one-line stderr" if n_err_lines == 1 else f"NOT one-line stderr ({n_err_lines} lines: message + multi-line venv setup hint)"
+    hint_note = "one-line stderr" if n_err_lines == 1 else f"NOT one-line stderr ({n_err_lines} lines)"
     on_row(Row(
         "fake: missing .venv-indic (indic engine CLI)",
         cls,
@@ -669,11 +679,15 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             "worker exited 3 but build_index returned normally without error",
         ))
     except Exception as exc:
+        from editor.cli_errors import friendly_error_message
+
+        mapped = friendly_error_message(exc)
         is_trace = is_traced_exception(exc)
+        one_line_ok = mapped is not None and "\n" not in mapped and "see README ASR engines" in mapped
         on_row(Row(
             "fake: Indic worker crash (worker_cmd exit 3)",
-            "TRACEBACK" if is_trace else "FRIENDLY_ERROR",
-            one_line(f"uncaught {type(exc).__name__} escapes transcribe() -> build_index -> index CLI: {exc}", 230),
+            "FRIENDLY_ERROR" if (not is_trace and one_line_ok) else "TRACEBACK",
+            one_line(f"raises {type(exc).__name__} from transcribe() -> mapped by friendly_error_message to 1-line CLI error (exit 2): error: {mapped}", 250),
         ))
 
     # --- 6a. no API key for Groq ASR (fake transport that must never be called) ---
@@ -691,11 +705,14 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
             build_index("v1", str(fx_audio), t, use_vad=False, cache=None, jobs=1)
         on_row(Row("fake: no API key (Groq ASR, fake transport)", "OK", "unexpectedly succeeded without API key"))
     except Exception as exc:
-        cls = "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR"
+        from editor.cli_errors import friendly_error_message
+
+        mapped = friendly_error_message(exc)
+        cls = "FRIENDLY_ERROR" if (not is_traced_exception(exc) and mapped) else "TRACEBACK"
         on_row(Row(
             "fake: no API key (Groq ASR, fake transport)",
             cls,
-            one_line(f"raises uncaught {type(exc).__name__} ('{one_line(exc, 95)}') in transcribe(); index CLI does not catch LLMError -> traceback; transport calls={net_guard_calls['n']} (0 network)", 250),
+            one_line(f"raises {type(exc).__name__} -> friendly_error_message maps to 1-line error (exit 2): error: {mapped}; transport calls={net_guard_calls['n']} (0 network)", 250),
         ))
 
     # --- 6b. no API key for LLM planner (real CLI subprocess with EDITOR_LLM_PROVIDER=groq, no keys) ---
@@ -733,11 +750,14 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
         build_index("v1", str(fx_audio), t, use_vad=False, cache=None, jobs=1)
         on_row(Row("fake: HTTP 429 (Groq ASR, fake transport)", "SILENT_BAD_OUTPUT", "all requests 429 yet build_index returned OK"))
     except Exception as exc:
-        cls = "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR"
+        from editor.cli_errors import friendly_error_message
+
+        mapped = friendly_error_message(exc)
+        cls = "FRIENDLY_ERROR" if (not is_traced_exception(exc) and mapped) else "TRACEBACK"
         on_row(Row(
             "fake: HTTP 429 (Groq ASR, fake transport)",
             cls,
-            one_line(f"{asr_429_calls['n']} fake 429 responses (sleep stubbed, 0 network) -> uncaught {type(exc).__name__}: {exc} (no ASR fallback)", 240),
+            one_line(f"{asr_429_calls['n']} fake 429 responses (sleep stubbed, 0 network) -> {type(exc).__name__} mapped by friendly_error_message to 1-line exit 2: error: {mapped}", 240),
         ))
 
     # --- 7b. 429 rate limit on LLM planner (fake transport returning HTTP 429, FallbackPlanner) ---
@@ -787,12 +807,12 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
 
             if isinstance(exc, PatchError):
                 codes = ", ".join(f"{i.code} ({i.message})" for i in exc.issues)
-                on_row(Row(name, "FRIENDLY_ERROR", one_line(f"rejected by apply_patch with PatchError: {codes}; agent loop catches PatchError and keeps prior timeline", 255)))
+                on_row(Row(name, "FRIENDLY_ERROR", one_line(f"rejected with PatchError (by apply_patch or run_tool): {codes}; agent loop catches PatchError and keeps prior timeline", 255)))
             elif isinstance(exc, ValidationError):
                 first = exc.errors()[0] if exc.errors() else {}
                 loc = ".".join(str(x) for x in first.get("loc", ()))
                 msg = f"{loc}: {first.get('msg', exc)}".strip(": ")
-                on_row(Row(name, "FRIENDLY_ERROR", one_line(f"rejected by pydantic ValidationError on DeleteRange(...) (not PatchError): {msg}; not PatchError so _execute would not catch it inside a tool", 255)))
+                on_row(Row(name, "FRIENDLY_ERROR", one_line(f"raised pydantic ValidationError: {msg}", 255)))
             else:
                 on_row(Row(name, "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"unexpected {type(exc).__name__}: {one_line(exc, 160)}"))
 
@@ -800,8 +820,31 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
     edl_row("EDL: overlapping cuts [2,8] and [5,12] in one patch", lambda: apply_patch(edl0, Patch(ops=[DeleteRange(source_id="v1", start=2.0, end=8.0), DeleteRange(source_id="v1", start=5.0, end=12.0)])))
 
     def _zero_len():
-        op = DeleteRange(source_id="v1", start=5.0, end=5.0)
-        return apply_patch(edl0, Patch(ops=[op]))
+        from pydantic import BaseModel
+        from editor.agent.planner import Plan, ToolCall
+        from editor.tools import ToolContext, run_tool
+        from editor.tools.registry import _REGISTRY, tool
+
+        tname = "_harness_zero_len_cut"
+
+        class _ZeroParams(BaseModel):
+            pass
+
+        @tool(tname, "harness-only zero-length cut", _ZeroParams)
+        def _z(ctx, p):
+            return Patch(ops=[DeleteRange(source_id="v1", start=5.0, end=5.0)])
+
+        try:
+            class _ZeroPlanner:
+                def plan(self, intent, edl, indexes):
+                    return Plan(calls=[ToolCall(name=tname, params={})], source="harness-fake")
+
+            res = run_agent("cut around 5s", edl0, {}, _ZeroPlanner(), max_repairs=0)
+            assert res.steps[0].status == "rejected", f"loop did not reject zero cut: {res.steps[0].status}"
+            assert res.edl == edl0, "loop changed timeline on rejected zero cut"
+            return run_tool(tname, {}, ToolContext(edl=edl0, indexes={}))
+        finally:
+            _REGISTRY.pop(tname, None)
 
     edl_row("EDL: zero-length cut [5,5]", _zero_len)
 
@@ -819,6 +862,40 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
         return apply_patch(edl0, Patch(ops=[DeleteRange(source_id="v1", start=0.0, end=19.99)]))
 
     edl_row("EDL: cut [0,19.99] leaving only 0.01s sliver", _sliver)
+
+    # --- Indic (Telugu + Hindi) fake words with burned-in captions into a path with spaces ---
+    try:
+        indic_tokens = [
+            ("తెలుగుభాష", "te"), ("పదాలు", "te"), ("వాక్యం", "te"), ("చాలా", "te"),
+            ("బాగుంది", "te"), ("ఇక్కడ", "te"), ("చూడండి", "te"),
+            ("नमस्ते", "hi"), ("दुनिया", "hi"), ("यह", "hi"), ("एक", "hi"),
+            ("अच्छा", "hi"), ("दिन", "hi"), ("है", "hi"),
+        ]
+        indic_words = (
+            [Word(w=t, s=0.12 + i * 0.24, e=0.12 + i * 0.24 + 0.2, lang=lg)
+             for i, (t, lg) in enumerate(indic_tokens[:7])]
+            + [Word(w=t, s=3.1 + i * 0.24, e=3.1 + i * 0.24 + 0.2, lang=lg)
+               for i, (t, lg) in enumerate(indic_tokens[7:])]
+        )
+        idx_ind = build_index("v1", str(fx_audio), _FakeTranscriber(indic_words), use_vad=False, cache=None, jobs=1)
+        res_ind = run_agent(
+            "add captions", _fresh_edl(fx_dur, fx_audio), {"v1": idx_ind}, RuleBasedPlanner()
+        )
+        out_sp = work / "fakes" / "indic captions with spaces" / "te hi burned captions.mp4"
+        bad, detail, max_line = render_edl_check(res_ind.edl, out_sp)
+        from editor.render import to_srt
+
+        srt_text = to_srt(res_ind.edl)
+        has_te = bool(re.search(r"[\u0C00-\u0C7F]", srt_text))
+        has_hi = bool(re.search(r"[\u0900-\u097F]", srt_text))
+        cls = bad or ("OK" if (has_te and has_hi and max_line <= 32 and out_sp.is_file()) else "SILENT_BAD_OUTPUT")
+        on_row(Row(
+            "fake: Telugu + Hindi captions burned into path with spaces",
+            cls,
+            one_line(f"{detail}; path has spaces ('indic captions with spaces/te hi burned captions.mp4'), SRT has Telugu={has_te} and Devanagari={has_hi}, max SRT line {max_line} visible chars", 280),
+        ))
+    except Exception as exc:
+        on_row(Row("fake: Telugu + Hindi captions burned into path with spaces", "TRACEBACK" if is_traced_exception(exc) else "FRIENDLY_ERROR", f"raised {type(exc).__name__}: {one_line(exc, 180)}"))
 
     # --- Missing ffmpeg/ffprobe on PATH (extra verification of friendly-error rule) ---
     empty_bin = work / "empty_path_dir"
@@ -871,15 +948,24 @@ def verify_siteguard(pythonpath_dir: Path, run_cwd: Path) -> None:
         raise RuntimeError(f"offline socket guard failed to engage: rc={pr.rc} err={pr.stderr[-300:]}")
 
 
-def top5_lines() -> list[str]:
+def top5_lines(rows: list[Row] | None = None) -> list[str]:
+    by_case = {r.case: r for r in (rows or [])}
+
+    def summary(case_part: str) -> str:
+        hits = [r for c, r in by_case.items() if case_part in c]
+        if not hits:
+            return f"`{case_part}` row not present"
+        return "; ".join(f"`{r.cls}` — {r.cause}" for r in hits)
+
+    silent_label = 'silent audio -> edit/render "cut the pauses and add captions"'
     return [
-        "## Top 5 user-impact failures (ranked)",
+        "## Measured outcomes after break-point fixes (round 2)",
         "",
-        "1. **Silence-heavy / silent footage gets 95% of content cut and shipped at exit 0** (`OK` class only because render matches the broken EDL): `silent audio` + `cut the pauses and add captions` shrank 6.0s to a 0.30s stub with 0 captions; `verify` reported `over_removal` PROBLEM, rule-planner repair produced an equally bad plan so `run_agent` kept the overcut (`repaired=False`). Related: ASR returning no words makes `add_captions` a silent `no_change` even though the user asked for captions.",
-        "2. **Groq ASR errors crash `editor.index` with raw tracebacks (`LLMError`)**: missing `GROQ_API_KEY` and HTTP 429 after retries both escape `build_index` uncaught (no friendly message, no fallback or partial index). Contrast LLM planner errors which are handled (`config error:` exit 2 for missing key; `FallbackPlanner` rules fallback `OK` on planner 429).",
-        "3. **Indic ASR worker runtime failures crash with an uncaught `RuntimeError` traceback**: non-zero worker exit inside `transcribe()` -> `build_index` thread is not caught by the CLI. Missing `.venv-indic` at startup IS caught (`exit 2`), but prints 6 stderr lines (message + multi-line setup hint), not one line.",
-        "4. **Indic transcript loss and overflowing caption lines while exiting `OK`**: `clean_words` drops tokens purely for `len > 24` code points, which deletes real Indic words with combining marks (dropped 1/7 Telugu and 2/7 Hindi tokens, including a normal 25-code-point Hindi word); `add_captions` groups by word count only and `to_srt` never wraps, yielding single SRT lines of 95 and 112 chars.",
-        "5. **`DeleteRange` edge-case surprises at the EDL layer**: `DeleteRange(start=end)` raises pydantic `ValidationError` (not `PatchError`, so `loop._execute` would not catch it inside a tool); past-end cuts (`[25,35]`) silently no-op yet bump `edl.version`; partly past-end cuts (`[15,30]`) silently clamp to source end; cutting `[0,19.99]` to leave a 0.01s sliver fails with `empty_timeline` because slivers `< MIN_CLIP_S` (0.04s) are silently dropped. Whole-clip `[0,20]` and overlapping `[2,8]`+`[5,12]` behave cleanly.",
+        f"1. **Over-removal guard + zero-speech caption warning**: non-trim cuts removing >50% are skipped with `warning: skipped '<step>': ... --allow-large-cut` unless `--allow-large-cut` is passed; zero-word transcripts with a caption request emit `warning: no speech found; captions not added` (exit 0). Measured: silent-audio cut pauses+captions = {summary(silent_label)}; ASR-empty fake = {summary('ASR returns no words')}",
+        f"2. **Groq ASR no-key and HTTP 429 now raise typed `AsrError` mapped to one-line `error:` exit 2**: no more tracebacks on missing `GROQ_API_KEY` or repeated 429 (LLM planner 429 still falls back cleanly via `FallbackPlanner`). Measured: {summary('no API key (Groq ASR')} / {summary('HTTP 429 (Groq ASR')}",
+        f"3. **Indic ASR failures are typed `AsrError` and one-line setup hints**: worker crash exits `error:` on 1 stderr line with `see README ASR engines` and exit 2; missing `.venv-indic` prints a 1-line hint plus README pointer. Measured: {summary('Indic worker crash')} / {summary('missing .venv-indic')}",
+        f"4. **Indic words measured by visible characters; captions chunked and wrapped**: `clean_words` keeps combining-mark-heavy words unless visible length >40 or a repeated-char glitch; `add_captions` respects word and visible-char budgets and `to_srt` wraps at word boundaries into at most 2 lines. Measured: {summary('Telugu very long')} / {summary('Hindi very long')}",
+        f"5. **`DeleteRange`/`PatchError` edge cases and space-path Indic render**: `ValidationError` from tool-built patch ops is converted to `PatchError` inside `run_tool`/`_execute` so the loop rejects and keeps the timeline; cuts fully outside a source raise `PatchError`; no-op patches do not bump `edl.version`. Indic burned-in captions render into a directory and filename containing spaces.",
         "",
     ]
 
@@ -906,10 +992,10 @@ def write_report(
         "## Result classes",
         "",
         "- `OK`: exit 0 (or library call succeeded) and output passes checks (index JSON present with non-zero `duration_s` close to source; rendered mp4 present with video stream and duration close to EDL timeline).",
-        "- `FRIENDLY_ERROR`: non-zero exit ending in a handled CLI error line (`error:`/`config error:`/`indic ASR error:` etc.) with no Python traceback and no raw crash dump (CLI rows); or clean typed domain/schema rejection (`PatchError` / pydantic `ValidationError`) for library EDL rows. Strict single-line stderr compliance is explicitly flagged in the cause column whenever stderr has >1 non-empty line (e.g. multi-line `indic` venv setup hint).",
-        "- `TRACEBACK`: unhandled crash/failure — Python traceback in stderr, an unhandled non-domain exception escaping library calls that the CLI does not catch (e.g. `LLMError` from Groq ASR, `RuntimeError` from Indic worker crash), or any non-zero exit dumping raw multi-line failure output instead of a handled error (if such a non-traceback dump occurs, the cause column says so explicitly).",
+        "- `FRIENDLY_ERROR`: non-zero exit ending in a handled CLI error line (`error:`/`config error:`/`indic ASR error:` etc.) with no Python traceback and no raw crash dump (CLI rows); or clean typed domain/schema rejection (`PatchError` / pydantic `ValidationError`) for library EDL rows, or typed `AsrError` that `friendly_error_message` maps to one-line `error:` exit 2. Single-line stderr compliance is flagged in the cause column whenever stderr has >1 non-empty line.",
+        "- `TRACEBACK`: unhandled crash/failure — Python traceback in stderr, an unhandled non-domain exception escaping library calls that `friendly_error_message` does not map (e.g. unexpected internal errors), or any non-zero exit dumping raw multi-line failure output instead of a handled error (if such a non-traceback dump occurs, the cause column says so explicitly).",
         f"- `HANG`: subprocess exceeded the {TIMEOUT_S} s timeout.",
-        "- `SILENT_BAD_OUTPUT`: command exited 0 (or returned normally) but output was missing, empty, zero-duration, or far from the expected duration.",
+        "- `SILENT_BAD_OUTPUT`: command exited 0 (or returned normally) but output was missing, empty, zero-duration, far from the expected duration, or violated a checked invariant (e.g. over-limit SRT line or missing expected caption warning).",
         "",
         "## Summary counts",
         "",
@@ -918,7 +1004,7 @@ def write_report(
         *[f"| {c} | {counts[c]} |" for c in RESULT_CLASSES],
         f"| **total** | **{len(rows)}** |",
         "",
-        *top5_lines(),
+        *top5_lines(rows),
         "## Break table",
         "",
         "| fixture/case | result class | one-line cause |",

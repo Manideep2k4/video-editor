@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetGrade, SetOutput
 from ..edl.schema import MIN_CLIP_S, AspectName, Caption, Crop
 from ..index.highlights import best_windows
+from ..text import visible_len
 from .registry import ToolContext, tool
 
 
@@ -82,6 +83,11 @@ def remove_fillers(ctx: ToolContext, p: RemoveFillersParams) -> Patch:
 
 class AddCaptionsParams(BaseModel):
     max_words: int = Field(default=6, ge=1, le=20)
+    max_chars: int | None = Field(
+        default=None,
+        gt=0,
+        description="Max visible characters per caption (default 32 for 16:9, 24 for 9:16).",
+    )
     max_gap_s: float = Field(
         default=0.8, gt=0, description="Start a new caption after a pause this long."
     )
@@ -96,6 +102,7 @@ class AddCaptionsParams(BaseModel):
     AddCaptionsParams,
 )
 def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
+    max_chars = p.max_chars or (32 if ctx.edl.output.aspect == "16:9" else 24)
     # (caption, language, word count, clip index, clip end)
     raw: list[tuple[Caption, str | None, int, int, float]] = []
     durations = {s.id: s.duration_s for s in ctx.edl.sources}
@@ -115,10 +122,12 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
             return None
 
         group: list = []
+        group_vis = 0
         group_clip: int | None = None
         group_lang: str | None = None
 
         def flush() -> None:
+            nonlocal group_vis
             if not group:
                 return
             start = group[0].s
@@ -137,6 +146,7 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
                     clip_end,
                 ))
             group.clear()
+            group_vis = 0
 
         for w in idx.words:
             if w.s >= limit:
@@ -144,13 +154,16 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
             current = clip_of(w.s)
             if current is None:  # the word sits inside a deleted range
                 continue
+            w_vis = visible_len(w.w)
             if group and (
                 current != group_clip
                 or (w.lang is not None and group_lang is not None and w.lang != group_lang)
                 or len(group) >= p.max_words
+                or group_vis + 1 + w_vis > max_chars
                 or w.s - group[-1].e > p.max_gap_s
             ):
                 flush()
+            group_vis += w_vis + (1 if group else 0)
             group.append(w)
             group_clip = current
             group_lang = w.lang
@@ -170,6 +183,7 @@ def add_captions(ctx: ToolContext, p: AddCaptionsParams) -> Patch:
             and clip == prev[3]
             and 0 <= cap.start - prev[0].end < 0.6
             and prev[2] + nwords <= p.max_words
+            and visible_len(prev[0].text + " " + cap.text) <= max_chars
             and max(prev[0].end, cap.end) - prev[0].start <= p.max_on_screen_s
         ):
             prev[0].text = f"{prev[0].text} {cap.text}"

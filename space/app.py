@@ -84,6 +84,8 @@ def _probe_size(path: str) -> tuple[int | None, int | None]:
 def _item_label(item: dict) -> str:
     saved = float(item.get("seconds_saved", 0.0) or 0.0)
     label = str(item.get("label") or item.get("tool") or "step")
+    if item.get("flagged"):
+        label = f"{label} (flagged: would cut too much)"
     return f"{label} (-{saved:.1f} s)" if saved > 0 else label
 
 
@@ -121,7 +123,7 @@ def analyse(video, instruction, api_key, languages, quality):
         state = _build_state(video_path, text, key, langs)
         items = state.get("items", [])
         choices = [(_item_label(it), it["id"]) for it in items]
-        values = [it["id"] for it in items]
+        values = [it["id"] for it in items if it.get("selected", True)]
         total = round(sum(float(it.get("seconds_saved", 0.0) or 0.0) for it in items), 1)
         msg = f"Planned {len(items)} step(s). Estimated time saved: {total:.1f} s. Untick any step you don't want."
         if state.get("clarification") and not items:

@@ -1,6 +1,6 @@
 ## WHY: Validate tool names and params before any patch is applied
 ## WHAT: Holds the @tool decorator, ToolSpec, run_tool and tool_schemas
-## RAISES: ToolError for unknown tools or bad params
+## RAISES: ToolError for unknown tools or bad params; PatchError for bad patch ops built by tools
 ## CHANGE HERE: Registration and parameter validation only
 """Tool registry. Every tool is deterministic, typed, and returns a Patch.
 
@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, ValidationError
 
-from ..edl import Edl, Patch
+from ..edl import Edl, Patch, PatchError
 from ..index import MediaIndex
 
 
@@ -62,7 +62,10 @@ def run_tool(name: str, params: dict[str, Any], ctx: ToolContext) -> Patch:
         parsed = spec.params_model(**params)
     except ValidationError as exc:
         raise ToolError(f"bad params for '{name}': {exc}") from exc
-    return spec.fn(ctx, parsed)
+    try:
+        return spec.fn(ctx, parsed)
+    except ValidationError as exc:
+        raise PatchError.from_validation(exc) from exc
 
 
 def tool_schemas() -> list[dict[str, Any]]:

@@ -1,6 +1,6 @@
 ## WHY: Use Groq's free hosted Whisper for better multilingual timing
 ## WHAT: Chunks audio, checks language scripts/models, calls Groq Whisper and repairs timestamps
-## RAISES: config/upload errors and errors for bad model replies
+## RAISES: AsrError for missing GROQ_API_KEY or repeated HTTP 429; LLMError for other HTTP/network errors
 ## CHANGE HERE: Chunking, retry policy, model agreement and timestamp repair
 """Hosted Whisper on Groq's free tier (no GPU, much better on Telugu/Hindi than `small`).
 
@@ -26,6 +26,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+from ..errors import AsrError
 from ..llm.client import LLMError
 from .align_text import normalise_token
 from .schema import Word
@@ -307,7 +308,7 @@ class GroqTranscriber:
 
     def transcribe(self, path: str) -> list[Word]:
         if not self.api_key:
-            raise LLMError("Groq transcription needs GROQ_API_KEY (put it in .env)")
+            raise AsrError("Groq transcription needs GROQ_API_KEY: put it in .env")
         self._agree_chunks = self._agree_words = self._agree_matches = self._agree_excluded = 0
         words: list[Word] = []
         rows: list[tuple[float, float, str | None, str | None, str, int, str, bool]] = []
@@ -442,7 +443,7 @@ class GroqTranscriber:
             for language in others:
                 try:
                     candidate, candidate_words = self._request_payload(data, language)
-                except LLMError as exc:
+                except (LLMError, AsrError) as exc:
                     reason = "repeated 429" if "rate limited" in str(exc) else str(exc)
                     print(
                         f"chunk {chunk_no}: compare-indic skipped for "
@@ -471,7 +472,7 @@ class GroqTranscriber:
             other_payload, other_words = self._request_payload(
                 data, model=self.verify_model
             )
-        except LLMError as exc:
+        except (LLMError, AsrError) as exc:
             self._agree_excluded += 1
             reason = "repeated 429" if "rate limited" in str(exc) else str(exc)
             print(
@@ -562,8 +563,8 @@ class GroqTranscriber:
                 self._sleep(self._wait_s(response_headers, attempt))
                 continue
             if status == 429:
-                raise LLMError(
-                    f"Groq transcription rate limited after {self._max_attempts} attempts"
+                raise AsrError(
+                    "Groq rate limited; wait a few minutes and rerun; finished stages are cached"
                 )
             if status in (401, 403):
                 raise LLMError(f"Groq rejected the request (HTTP {status}): {text.strip()[:200]}")

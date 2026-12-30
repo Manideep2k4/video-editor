@@ -1,6 +1,6 @@
 ## WHY: Make every edit an immutable, validated patch
 ## WHAT: Defines patch ops and apply_patch, the only mutator of an EDL
-## RAISES: PatchError for unknown sources, bad ranges or invalid caption times
+## RAISES: PatchError for unknown sources, out-of-source/invalid ranges or bad captions
 ## CHANGE HERE: Patch op models and application rules
 """Patches: the only way an edit changes.
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Crop, Edl
 from .validator import ValidationIssue, validate_edl
@@ -75,6 +75,21 @@ class PatchError(Exception):
         self.issues = issues
         super().__init__("; ".join(f"{i.code}: {i.message}" for i in issues))
 
+    @classmethod
+    def from_validation(cls, exc: ValidationError) -> "PatchError":
+        """Convert a pydantic ValidationError on patch ops into a loop-catchable PatchError."""
+        issues: list[ValidationIssue] = []
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in err.get("loc", ()))
+            msg = err.get("msg", "invalid patch operation")
+            issues.append(
+                ValidationIssue(
+                    code="invalid_op",
+                    message=f"{loc}: {msg}" if loc else str(msg),
+                )
+            )
+        return cls(issues or [ValidationIssue(code="invalid_op", message=str(exc))])
+
 
 def _delete_range(clips: list[Clip], op: DeleteRange) -> list[Clip]:
     out: list[Clip] = []
@@ -89,14 +104,33 @@ def _delete_range(clips: list[Clip], op: DeleteRange) -> list[Clip]:
     return [c for c in out if (c.end - c.start) >= MIN_CLIP_S]
 
 
+def _check_delete_range(durations: dict[str, float], op: DeleteRange) -> None:
+    dur = durations.get(op.source_id)
+    if dur is None or op.start >= dur:
+        raise PatchError(
+            [
+                ValidationIssue(
+                    code="range_outside_source",
+                    message=(
+                        f"cut [{op.start:g}, {op.end:g}) is outside source '{op.source_id}' "
+                        f"(duration {dur if dur is not None else 0.0:g}s)"
+                    ),
+                    path="ops",
+                )
+            ]
+        )
+
+
 def apply_patch(edl: Edl, patch: Patch) -> Edl:
-    """Return a new, validated EDL. Raises PatchError if the result is invalid."""
+    """Return a new, validated EDL. Raises PatchError if invalid; no-ops keep edl.version."""
     if not patch.ops:
         return edl.model_copy(deep=True)
 
     new = edl.model_copy(deep=True)
+    durations = {s.id: s.duration_s for s in new.sources}
     for op in patch.ops:
         if isinstance(op, DeleteRange):
+            _check_delete_range(durations, op)
             new.clips = _delete_range(new.clips, op)
         elif isinstance(op, AddCaptions):
             new.captions = list(op.captions) if op.replace else new.captions + list(op.captions)
@@ -116,11 +150,15 @@ def apply_patch(edl: Edl, patch: Patch) -> Edl:
                 )
             new.clips = [c.model_copy(update={"crop": cr}) for c, cr in zip(new.clips, op.crops)]
 
-    # Clip ids are renumbered after every patch. Stable ids are a TODO.
-    new.clips = [c.model_copy(update={"id": f"c{i}"}) for i, c in enumerate(new.clips, 1)]
-    new.version = edl.version + 1
-
+    # Clip ids are renumbered when clips change (split clips share ids until then).
+    # Stable ids are a TODO.
+    if new.clips != edl.clips:
+        new.clips = [c.model_copy(update={"id": f"c{i}"}) for i, c in enumerate(new.clips, 1)]
     issues = validate_edl(new)
     if issues:
         raise PatchError(issues)
+
+    if new.model_dump(exclude={"version"}) == edl.model_dump(exclude={"version"}):
+        return edl.model_copy(deep=True)
+    new.version = edl.version + 1
     return new
