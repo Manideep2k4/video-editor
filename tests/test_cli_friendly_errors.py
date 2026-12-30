@@ -2,6 +2,7 @@
 ## WHAT: Unit and CLI tests for editor.index / editor.agent friendly input/tool errors
 ## RAISES: assertion failures identify broken error contracts
 ## CHANGE HERE: Friendly-error cases; keep unrelated exceptions asserting raw raise
+import json
 import subprocess
 from pathlib import Path
 
@@ -148,6 +149,52 @@ def test_agent_missing_video_is_one_line_exit_2_not_misleading_audio_only(tmp_pa
     assert rc == 2
     line = _assert_one_line_exit2(capsys)
     assert "not found" in line and "audio only" not in line
+
+
+def test_streams_probe_uses_json_not_ffmpeg8_csv(monkeypatch, tmp_path):
+    import editor.agent.__main__ as agent_mod
+
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    formats = []
+
+    def fake_run(cmd, *args, **kwargs):
+        fmt = cmd[cmd.index("-of") + 1]
+        formats.append(fmt)
+        if fmt == "csv":
+            # FFmpeg 8.x compact/csv writer appends item_sep to non-final rows
+            # ("video,\naudio\n"), which whitespace-splitting misreads as "video,".
+            stdout = "video,\naudio\n"
+        elif fmt == "json":
+            stdout = json.dumps({"streams": [{"codec_type": "video"}, {"codec_type": "audio"}]})
+        else:
+            raise AssertionError(f"unexpected ffprobe format {fmt!r}")
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert agent_mod._streams(str(video)) == (True, True)
+    assert formats == ["json"]
+
+
+def test_agent_unprobeable_video_is_one_line_exit_2_not_audio_only(tmp_path, monkeypatch, capsys):
+    idx = _write_index(tmp_path / "idx.json")
+    video = tmp_path / "corrupt.mp4"
+    video.touch()
+
+    def fake_run(cmd, *args, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd, stderr="moov atom not found\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    rc = agent_main([
+        "cut the pauses",
+        "--index", str(idx),
+        "--video", str(video),
+        "--render", str(tmp_path / "out.mp4"),
+    ])
+    assert rc == 2
+    line = _assert_one_line_exit2(capsys)
+    assert "cannot read" in line and "moov atom not found" in line
+    assert "audio only" not in line
 
 
 def test_agent_missing_ffprobe_is_one_line_exit_2(tmp_path, monkeypatch, capsys):

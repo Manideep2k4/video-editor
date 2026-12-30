@@ -59,15 +59,23 @@ def _demo_index() -> MediaIndex:
 
 
 def _streams(path: str) -> tuple[bool, bool]:
-    """(has_video, has_audio) according to ffprobe."""
+    """(has_video, has_audio) according to ffprobe JSON (stable across ffmpeg 7/8/9)."""
     import subprocess
 
     done = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", str(path)],
         capture_output=True,
-        text=True, check=False,
+        text=True,
+        check=True,
     )
-    kinds = set(done.stdout.split())
+    try:
+        data = json.loads(done.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise FriendlyCliError(
+            f"cannot parse ffprobe output for '{path}': {one_line(exc.msg, 120)}"
+        ) from exc
+    streams = data.get("streams") if isinstance(data, dict) else None
+    kinds = {s.get("codec_type") for s in (streams or []) if isinstance(s, dict)}
     return "video" in kinds, "audio" in kinds
 
 
