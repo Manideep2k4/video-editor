@@ -306,6 +306,9 @@ def _apply_supplied_transcript(index, supplied: list[str] | None) -> None:
     from .align_text import align_transcript
 
     index.words, matched = align_transcript(index.words, supplied)
+    from .pipeline import detect_fillers
+
+    index.fillers = detect_fillers(index.words)
     pct = 100.0 * matched / len(supplied)
     print(
         f"transcript: {matched}/{len(supplied)} words matched ASR ({pct:.0f}%)",
@@ -401,12 +404,16 @@ def _write_output(args: argparse.Namespace, index) -> None:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
         print(text)
-    if args.out:
-        print(
-            f"saved {args.out}: {len(index.words)} words, {len(index.silences)} silences, "
-            f"{len(getattr(index, 'audio_classes', []))} audio classes",
-            file=sys.stderr,
-        )
+    fillers = getattr(index, "fillers", None) or []
+    hes = sum(1 for f in fillers if (f.kind or "hesitation") == "hesitation")
+    mark = sum(1 for f in fillers if f.kind == "marker")
+    prefix = f"saved {args.out}: " if args.out else ""
+    print(
+        f"{prefix}{len(index.words)} words, {len(index.silences)} silences, "
+        f"{len(getattr(index, 'audio_classes', []))} audio classes, "
+        f"fillers: {hes} hesitations, {mark} markers",
+        file=sys.stderr,
+    )
 
 
 def _run(args: argparse.Namespace) -> int:

@@ -1,5 +1,5 @@
 ## WHY: Keep the EDL JSON shape stable for old files and new tools
-## WHAT: Defines Source, Clip, Caption, Crop, Output and new_edl
+## WHAT: Defines Source, Clip, Caption, Crop, DenoiseLevel, Output and new_edl
 ## RAISES: pydantic validation errors on malformed timeline data
 ## CHANGE HERE: New fields must remain optional/defaulted for old JSON
 """The EDL (edit decision list) is the single source of truth for an edit.
@@ -25,6 +25,7 @@ MIN_SPEED = 0.5
 MAX_SPEED = 2.0
 
 AspectName = Literal["16:9", "9:16", "1:1"]
+DenoiseLevel = Literal["off", "light", "medium", "strong"]
 GRADE_NAMES = ("warm", "cool", "cinematic", "vintage", "bw", "vivid")
 
 
@@ -70,6 +71,7 @@ class Caption(BaseModel):
 class Output(BaseModel):
     aspect: AspectName = "16:9"
     grade: str | None = None
+    denoise: DenoiseLevel = "off"  # render-time audio noise reduction; old EDL JSON loads as off
 
 
 class Edl(BaseModel):

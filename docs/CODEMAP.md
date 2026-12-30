@@ -32,6 +32,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/face_detect/frames.py` | Samples RGB frames from a video with ffmpeg, without temp files. |
 | `index/face_detect/tracking.py` | Groups nearby detections into `FaceTrack`s with nearest-neighbour matching. |
 | `index/faces.py` | `analyze_faces` (samples, detects, tracks). |
+| `index/fillers.py` | English/Hindi/Telugu (+ romanized) hesitation and marker lists, elongation matching, `detect_fillers` with `kind`. |
 | `index/highlights.py` | Splits the transcript, LLM-scores segments, picks a reel window; also a CLI. |
 | `index/pipeline.py` | `build_index`: probe, optional ASR, silences, word timing cleanup, fillers, transcript gap. |
 | `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`, `lang`), silences, fillers, faces, tracks, highlights. |
@@ -50,7 +51,7 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `render/captions.py` | Maps source-time captions onto the edited timeline, without repeating a caption across cuts, and writes SRT. |
 | `render/ffmpeg.py` | Turns an EDL into a single ffmpeg command. |
 | `tools/__init__.py` | Imports `builtin` to register tools; exports the registry API. |
-| `tools/builtin.py` | Built-in tools: word-safe silence cuts, remove fillers, clip/language-boundary and anti-flash captions, aspect, reel, summarize. |
+| `tools/builtin.py` | Built-in tools: word-safe silence cuts, filler removal by level, clip/language-boundary and anti-flash captions, aspect, grade, render-time denoise, reel, summarize. |
 | `tools/registry.py` | Tool registry, typed params, `run_tool` and `tool_schemas`. |
 
 ## `evals/`, `tests/` and repository files

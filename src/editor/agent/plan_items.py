@@ -10,7 +10,16 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ..edl import DeleteRange, Edl, Patch, PatchError, SetGrade, SetOutput, apply_patch
+from ..edl import (
+    DeleteRange,
+    Edl,
+    Patch,
+    PatchError,
+    SetDenoise,
+    SetGrade,
+    SetOutput,
+    apply_patch,
+)
 
 
 class PlanItem(BaseModel):
@@ -49,6 +58,8 @@ def _step_patch(step: Any, tool: str, args: dict[str, Any]) -> Patch | None:
         return Patch(ops=[SetGrade(look=str(args["look"]))])
     if tool == "set_aspect" and args.get("aspect"):
         return Patch(ops=[SetOutput(aspect=args["aspect"])])
+    if tool == "denoise" and args.get("level"):
+        return Patch(ops=[SetDenoise(level=args["level"])])
     return None
 
 
@@ -65,6 +76,8 @@ def _label(tool: str, args: dict[str, Any], patch: Patch, note: str) -> str:
         return f"{aspect} crop" if aspect != "16:9" else "16:9 output"
     if tool == "grade":
         return f"grade: {args.get('look', '?')}"
+    if tool == "denoise":
+        return f"denoise: {args.get('level', 'medium')}"
     return note or tool
 
 

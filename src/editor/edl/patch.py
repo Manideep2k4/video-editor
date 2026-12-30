@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Crop, Edl
+from .schema import MIN_CLIP_S, AspectName, Caption, Clip, Crop, DenoiseLevel, Edl
 from .validator import ValidationIssue, validate_edl
 
 
@@ -59,8 +59,15 @@ class SetGrade(BaseModel):
     look: str
 
 
+class SetDenoise(BaseModel):
+    """Set background-noise reduction applied to output audio at render time."""
+
+    op: Literal["set_denoise"] = "set_denoise"
+    level: DenoiseLevel = "medium"
+
+
 PatchOp = Annotated[
-    DeleteRange | AddCaptions | SetOutput | SetClipCrops | SetGrade,
+    DeleteRange | AddCaptions | SetOutput | SetClipCrops | SetGrade | SetDenoise,
     Field(discriminator="op"),
 ]
 
@@ -138,6 +145,8 @@ def apply_patch(edl: Edl, patch: Patch) -> Edl:
             new.output = new.output.model_copy(update={"aspect": op.aspect})
         elif isinstance(op, SetGrade):
             new.output = new.output.model_copy(update={"grade": op.look})
+        elif isinstance(op, SetDenoise):
+            new.output = new.output.model_copy(update={"denoise": op.level})
         elif isinstance(op, SetClipCrops):
             if len(op.crops) != len(new.clips):
                 raise PatchError(

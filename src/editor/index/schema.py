@@ -26,6 +26,7 @@ class Word(Span):
 
 class Filler(Span):
     type: str
+    kind: str = "hesitation"  # "hesitation" or "marker"; default keeps old index JSON loading
 
 
 class AudioClass(Span):

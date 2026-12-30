@@ -1,5 +1,5 @@
 ## WHY: Keep one ffmpeg command as the only bridge from EDL to video
-## WHAT: Builds cuts, crops, silence padding and caption filters for an EDL
+## WHAT: Builds cuts, crops, silence padding, colour grade, audio denoise and caption filters for an EDL
 ## RAISES: ValueError for unsupported aspect ratios or unsafe paths
 ## CHANGE HERE: Filter graph, quality presets and output sizing; keep known limits documented
 """Turn an EDL into one ffmpeg command.
@@ -28,6 +28,13 @@ QUALITY_PRESETS = {
     "high": ("medium", 18),
 }
 _LAYOUTS = {1: "mono", 2: "stereo", 4: "quad", 6: "5.1", 8: "7.1"}
+
+# Applied on the final concatenated audio before AAC encode; keeps the native sample rate.
+DENOISE_FILTERS = {
+    "light": "highpass=f=80,afftdn=nr=8:nf=-30",
+    "medium": "highpass=f=80,afftdn=nr=14:nf=-28",
+    "strong": "highpass=f=80,afftdn=nr=22:nf=-25",
+}
 
 
 def quality_params(quality: str) -> tuple[str, int]:
@@ -209,13 +216,21 @@ def build_command(
         )
         video_label = "[vout]"
 
+    audio_label = "[a]"
+    denoise = getattr(edl.output, "denoise", "off")
+    if denoise and denoise != "off":
+        if denoise not in DENOISE_FILTERS:
+            raise ValueError(f"unknown denoise level '{denoise}'")
+        parts.append(f"{audio_label}{DENOISE_FILTERS[denoise]}[aden]")
+        audio_label = "[aden]"
+
     cmd += [
         "-filter_complex",
         ";".join(parts),
         "-map",
         video_label,
         "-map",
-        "[a]",
+        audio_label,
         "-c:v",
         "libx264",
         "-preset",

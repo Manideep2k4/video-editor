@@ -54,14 +54,43 @@ class RuleBasedPlanner:
             calls.append(ToolCall(name="summarize"))
         if any(k in text for k in ("silence", "dead air", "pause", "tighten")):
             calls.append(ToolCall(name="cut_silence"))
-        if ("filler" in text or re.search(r"\b(um+|uh+)\b", text)):
-            calls.append(ToolCall(name="remove_fillers"))
+        has_marker_removal = "remove" in text and any(
+            m in text for m in ("matlab", "basically", "मतलब", "అంటే")
+        )
+        wants_all_fillers = (
+            "all filler" in text or ("filler words" in text and "all" in text) or has_marker_removal
+        )
+        if wants_all_fillers:
+            calls.append(ToolCall(name="remove_fillers", params={"level": "all"}))
+        elif "filler" in text or re.search(r"\b(um+|uh+)\b", text):
+            calls.append(ToolCall(name="remove_fillers", params={"level": "hesitations"}))
         if any(k in text for k in ("caption", "subtitle")):
             calls.append(ToolCall(name="add_captions"))
         if any(k in text for k in ("reel", "vertical", "9:16", "shorts", "tiktok")):
             calls.append(ToolCall(name="set_aspect", params={"aspect": "9:16"}))
         elif any(k in text for k in ("square", "1:1")):
             calls.append(ToolCall(name="set_aspect", params={"aspect": "1:1"}))
+        denoise_asked = any(
+            k in text
+            for k in (
+                "denoise",
+                "de-noise",
+                "remove noise",
+                "clean audio",
+                "clean the audio",
+                "clean up audio",
+                "reduce background noise",
+                "reduce noise",
+                "noise reduction",
+            )
+        ) or ("background noise" in text and any(v in text for v in ("remove", "reduce", "clean")))
+        if denoise_asked:
+            level = (
+                "strong"
+                if re.search(r"\b(strong|strongly|heavy|heavily)\b", text)
+                else "medium"
+            )
+            calls.append(ToolCall(name="denoise", params={"level": level}))
         for patterns, look in (
             (("cinematic",), "cinematic"),
             (("warm",), "warm"),

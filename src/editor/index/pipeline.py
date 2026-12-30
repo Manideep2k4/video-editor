@@ -23,10 +23,12 @@ import sys
 from typing import Protocol
 
 from ..text import visible_len
+from .fillers import HESITATIONS
+from .fillers import detect_fillers as _detect_fillers_by_kind
 from .schema import AudioClass, Filler, MediaIndex, Span, Word
 from .silence import detect_silences
 
-FILLER_WORDS = {"um", "uh", "umm", "uhh", "erm", "er", "ah", "hmm"}
+FILLER_WORDS = frozenset(HESITATIONS["en"])
 
 
 class Transcriber(Protocol):
@@ -96,12 +98,8 @@ def clean_words(words: list[Word]) -> list[Word]:
 
 
 def detect_fillers(words: list[Word]) -> list[Filler]:
-    fillers = []
-    for w in words:
-        token = w.w.strip().lower().strip(".,!?;:")
-        if token in FILLER_WORDS:
-            fillers.append(Filler(s=w.s, e=w.e, type=token))
-    return fillers
+    """Detect English/Hindi/Telugu hesitations and opt-in markers (sets Filler.kind)."""
+    return _detect_fillers_by_kind(words)
 
 
 def tidy_word_times(

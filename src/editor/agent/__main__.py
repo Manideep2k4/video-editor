@@ -244,6 +244,9 @@ def _run(args: argparse.Namespace) -> int:
         label = "PROBLEM" if f.severity == "error" else "warning"
         source = "preview" if f.code in PREVIEW_FINDING_CODES or f.code == "preview_render_failed" else "edit"
         print(f"verify:        {source}: {label}: {f.message}")
+    idx_hes = sum(1 for f in index.fillers if (f.kind or "hesitation") == "hesitation")
+    idx_mark = sum(1 for f in index.fillers if f.kind == "marker")
+    print(f"index fillers: {idx_hes} hesitations, {idx_mark} markers")
     print(
         f"timeline:      {edl.duration_s:.1f}s -> {result.edl.duration_s:.1f}s, "
         f"{len(result.edl.clips)} clips, {len(result.edl.captions)} captions, "

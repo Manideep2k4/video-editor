@@ -1,8 +1,8 @@
 ## WHY: Give the LLM a small set of deterministic, typed edits
-## WHAT: Registers cut_silence, remove_fillers, add_captions, set_aspect, suggest_reel and summarize
+## WHAT: Registers cut_silence, remove_fillers, add_captions, set_aspect, grade, denoise, suggest_reel and summarize
 ## RAISES: ToolError when required index data is missing
 ## CHANGE HERE: Add tools here and keep their params explicit
-"""MVP tools: cut silence, remove fillers, add captions, set aspect ratio, pick a reel, summarize."""
+"""MVP tools: cut silence, remove fillers, add captions, set aspect ratio, grade, denoise, pick a reel, summarize."""
 
 from __future__ import annotations
 
@@ -10,7 +10,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..edl import AddCaptions, DeleteRange, Patch, SetClipCrops, SetGrade, SetOutput
+from ..edl import (
+    AddCaptions,
+    DeleteRange,
+    Patch,
+    SetClipCrops,
+    SetDenoise,
+    SetGrade,
+    SetOutput,
+)
 from ..edl.schema import MIN_CLIP_S, AspectName, Caption, Crop
 from ..index.highlights import best_windows
 from ..text import visible_len
@@ -62,23 +70,45 @@ def cut_silence(ctx: ToolContext, p: CutSilenceParams) -> Patch:
 
 
 class RemoveFillersParams(BaseModel):
+    level: Literal["hesitations", "all"] = Field(
+        default="hesitations",
+        description=(
+            "'hesitations' removes only hesitation fillers (um, uh, ...); "
+            "'all' also removes discourse markers (basically, matlab, ante, ...)."
+        ),
+    )
     pad_s: float = Field(default=0.0, ge=0, description="Extra time removed around each filler.")
 
 
 @tool(
     "remove_fillers",
-    "Remove filler words such as um and uh.",
+    "Remove filler words. level='hesitations' (default) removes only hesitations (um, uh, उम, ఉమ్); level='all' also removes discourse markers like basically, matlab and ante.",
     RemoveFillersParams,
 )
 def remove_fillers(ctx: ToolContext, p: RemoveFillersParams) -> Patch:
     ops = []
+    hesitations = 0
+    markers = 0
     for idx in ctx.indexes.values():
         for f in idx.fillers:
+            kind = f.kind or "hesitation"
+            if p.level == "hesitations" and kind != "hesitation":
+                continue
             start = max(0.0, f.s - p.pad_s)
             end = min(idx.duration_s, f.e + p.pad_s)
             if end - start >= MIN_CLIP_S:
                 ops.append(DeleteRange(source_id=idx.source_id, start=start, end=end))
-    return Patch(ops=ops, note=f"removed {len(ops)} filler words")
+                if kind == "marker":
+                    markers += 1
+                else:
+                    hesitations += 1
+    return Patch(
+        ops=ops,
+        note=(
+            f"removed {len(ops)} filler words "
+            f"({hesitations} hesitations, {markers} markers)"
+        ),
+    )
 
 
 class AddCaptionsParams(BaseModel):
@@ -294,6 +324,25 @@ class GradeParams(BaseModel):
 )
 def grade(ctx: ToolContext, p: GradeParams) -> Patch:
     return Patch(ops=[SetGrade(look=p.look)], note=f"grade: {p.look}")
+
+
+class DenoiseParams(BaseModel):
+    level: Literal["light", "medium", "strong", "off"] = Field(
+        default="medium",
+        description=(
+            "Noise reduction strength for background hiss/hum: light, medium (default) "
+            "or strong (strong can make speech sound watery); 'off' disables it."
+        ),
+    )
+
+
+@tool(
+    "denoise",
+    "Reduce background noise in the output audio at render time. Use for denoise, remove noise, clean audio or reduce background noise. Use level medium by default, light for mild hiss and strong only when the user asks for strong/heavy reduction.",
+    DenoiseParams,
+)
+def denoise(ctx: ToolContext, p: DenoiseParams) -> Patch:
+    return Patch(ops=[SetDenoise(level=p.level)], note=f"denoise: {p.level}")
 
 
 class SuggestReelParams(BaseModel):

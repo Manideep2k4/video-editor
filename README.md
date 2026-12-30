@@ -76,6 +76,42 @@ The trained head beats zero-shot by 0.021 macro F1 (≥ 0.01 rule) and cuts 38×
 
 **QVHighlights test confirmation** (CLIP cosine, official `standalone_eval`, no tuning; `research/highlight_model/confirm_test.py`): k=1 (no smoothing) mAP 36.68 / Hit@1 61.28; k=3 smoothing mAP 39.42 / Hit@1 65.56. (Val reference: k=1 37.01/63.03, k=3 39.90/67.03; see `research/highlight_model/README.md`.) Limits: validated on QVHighlights vlogs/news-style clips with 2 s clip granularity; not validated on talking-head/podcast reels, and frame sampling here is one mid-clip ffmpeg frame (not the dataset's precomputed 0.5 fps feature stream).
 
+## Fillers (`remove_fillers`, `level`)
+
+`index/fillers.py` holds per-language starter lists (`# starter list, needs native review`) for English (`en`), Hindi (`hi`), Telugu (`te`) and romanized Hindi/Telugu forms. Every `Filler` in the index gets a `kind` (`"hesitation"` by default, so old index JSON still loads):
+
+- **`hesitation`** (removed by default): `um, uh, umm, uhh, erm, er, ah, hmm, hm, mm, mmm` plus repeated-letter elongations (`uuumm`, `aah`, `hmmm`), Hindi `उम, उम्म, अम्म, हम्म, हम्` (and elongations like `उम्म्म`), Telugu `ఉమ్, ఉమ్మ్, హమ్, హ్మ్` (and `ఉమ్మ్మ్`, `ఉఉమ్`). Matching normalises case/NFC/punctuation via `align_text.normalise_token`. Real common words (`आ`, `तो`, `हूं`) are never flagged.
+- **`marker`** (opt-in): `basically, actually, "you know"` (matched across two adjacent words too), Hindi `मतलब, matlab, यानी, बेसिकली, एक्चुअली`, Telugu `అంటే, ante`.
+
+`remove_fillers` takes `level: "hesitations" | "all"` (default `"hesitations"` removes only `kind="hesitation"`; `"all"` also removes `kind="marker"`). Keyword planner: `"remove fillers"` → `hesitations`; `"remove all filler words"` / `"remove matlab/basically"` → `all`. The index CLI (stderr summary line) and agent CLI report hesitation and marker counts separately, as does `remove_fillers`'s patch note.
+
+Limits: Telugu/Hindi filler detection only works when ASR actually writes the filler into the transcript with word timings. faster-whisper (`keep_fillers=True` prompt) and verbatim transcripts (`--transcript FILE`) help; **IndicConformer often omits or normalises fillers**, and its word timings are approximate (VAD-span interpolation), so filler cuts on Indic-engine indexes can be imprecise. The lists are a starter set and need native review.
+
+## Noise reduction (`denoise`, render-time only)
+
+`Output.denoise` (`"off"` default, also `"light"`, `"medium"`, `"strong"`) is applied **only at render time** on the final concatenated audio before AAC encode (source-time index/silence/filler detection and proxy analysis of raw files are unchanged). `SetDenoise` patch op and the `"denoise"` tool (`level: "light" | "medium" | "strong" | "off"`, default `"medium"`) set it; old EDL JSON without `denoise` loads as `"off"`. Keyword planner: `"denoise"`, `"remove noise"`, `"clean audio"`, `"reduce background noise"` → `medium`; adding `"strong"`/`"heavy"` → `strong`.
+
+Audio chain (keeps the native sample rate and channel layout; output stays AAC):
+
+| level | ffmpeg chain (after concat, before AAC) |
+|---|---|
+| `light` | `highpass=f=80,afftdn=nr=8:nf=-30` |
+| `medium` | `highpass=f=80,afftdn=nr=14:nf=-28` |
+| `strong` | `highpass=f=80,afftdn=nr=22:nf=-25` |
+
+Limits: denoise is **render-time only** (it does not change ASR, silence detection or filler detection). **`strong` can make speech sound watery / metallic** (FFT denoiser musical noise and consonant smearing); prefer `light`/`medium` for voice. `highpass=f=80` also trims low bass/rumble below 80 Hz.
+
+Measured on a **synthetic** lavfi signal only (440 Hz sine gated on for 2 s / off for 2 s plus continuous `anoisesrc` pink noise at 48 kHz; RMS via `astats` over interior windows `[2.3–3.9, 6.3–7.9, 10.3–11.9, 14.3–15.9]` s for silent gaps and `[0.3–1.9, 4.3–5.9, 8.3–9.9, 12.3–13.9]` s for tone segments, filter chain applied before AAC):
+
+| level | gap noise-floor RMS (amp) | gap noise-floor RMS (dBFS) | noise-floor reduction vs off | tone-segment RMS (dBFS) | tone-segment RMS change |
+|---|---|---|---|---|---|
+| `off` (baseline) | 0.010782 | -39.35 | 0.00 dB | -33.01 | 0.00 dB |
+| `light` | 0.003554 | -48.99 | 9.64 dB | -34.15 | -1.14 dB |
+| `medium` | 0.001835 | -54.73 | 15.38 dB | -34.36 | -1.35 dB |
+| `strong` | 0.000697 | -63.13 | 23.78 dB | -34.65 | -1.64 dB |
+
+These numbers are on gated sine + pink noise only; they are **not** a claim of real-speech denoising quality or speech intelligibility.
+
 ## Checks
 
 ```bash
