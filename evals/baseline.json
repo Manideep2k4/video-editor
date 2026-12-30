@@ -15,12 +15,12 @@
         {
           "tool": "remove_fillers",
           "status": "applied",
-          "note": "removed 1 filler words"
+          "note": "removed 1 filler words (1 hesitations, 0 markers)"
         },
         {
           "tool": "add_captions",
           "status": "applied",
-          "note": "added 3 captions"
+          "note": "added 5 captions"
         },
         {
           "tool": "set_aspect",
@@ -35,7 +35,7 @@
       "edl": {
         "duration_s": 9.4,
         "clips": 4,
-        "captions": 3,
+        "captions": 5,
         "aspect": "9:16"
       },
       "render": {
@@ -45,13 +45,13 @@
         "has_audio": true,
         "frozen_spans": [],
         "black_spans": [],
-        "mean_volume_db": -24.4
+        "mean_volume_db": -21.4
       },
       "metrics": {
         "speech_retention": 0.9756,
         "silence_iou": 0.7375,
         "filler_recall": 1.0,
-        "caption_coverage": 1.0,
+        "caption_coverage": 0.9774,
         "caption_edge_error_s": 0.0,
         "aspect_correct": 1.0,
         "validator_issues": 0,
