@@ -32,6 +32,7 @@ from ..edl import Source, new_edl
 from ..index import MediaIndex
 from ..index.schema import Filler, Span, Word
 from ..llm import ConfigError, client_from_env
+from ..media_probe import probe_display_size
 from ..render.ffmpeg import QUALITY_PRESETS
 from .factory import make_planner
 from .loop import run_agent
@@ -71,20 +72,9 @@ def _streams(path: str) -> tuple[bool, bool]:
 
 
 def _dimensions(path: str) -> tuple[int | None, int | None]:
-    import subprocess
-
-    done = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-         "stream=width,height:stream_side_data=rotation", "-of", "json", path],
-        capture_output=True,
-        text=True, check=False,
-    )
-    try:
-        stream = json.loads(done.stdout)["streams"][0]
-        w, h = int(stream["width"]), int(stream["height"])
-    except (ValueError, KeyError, IndexError):
-        return None, None
-    return w, h
+    """Rotation-aware (display_width, display_height) according to ffprobe."""
+    dw, dh, _rot = probe_display_size(path)
+    return dw, dh
 
 
 def _clean_caption_texts(edl) -> None:
@@ -201,6 +191,7 @@ def _run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    disp_w, disp_h = _dimensions(args.video) if args.video else (None, None)
     edl = new_edl(
         [
             Source(
@@ -208,8 +199,8 @@ def _run(args: argparse.Namespace) -> int:
                 path=args.video or "demo.mp4",
                 duration_s=index.duration_s,
                 has_audio=has_audio,
-                width=_dimensions(args.video)[0] if args.video else None,
-                height=_dimensions(args.video)[1] if args.video else None,
+                width=disp_w,
+                height=disp_h,
             )
         ]
     )

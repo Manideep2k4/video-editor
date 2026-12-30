@@ -1,6 +1,6 @@
 ## WHY: Turn an agent's applied steps into inspectable, individually selectable plan items
 ## WHAT: plan_items labels steps and computes seconds saved; apply_selected replays a subset
-## RAISES: no raises from apply_selected (dependency failures are returned in .skipped)
+## RAISES: no raises from apply_selected (dependency/replay failures go to .skipped and .rejected)
 ## CHANGE HERE: Step label rules and skip handling
 """Pure helpers for showing and re-applying individual steps of an edit plan."""
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from ..edl import (
     DeleteRange,
@@ -20,6 +20,8 @@ from ..edl import (
     SetOutput,
     apply_patch,
 )
+from ..index import MediaIndex
+from ..tools import ToolContext, ToolError, run_tool
 
 
 class PlanItem(BaseModel):
@@ -31,12 +33,14 @@ class PlanItem(BaseModel):
     patch: Patch
     selected: bool = True
     flagged: bool = False
+    error: str = ""  # set when replay of this item failed (see SelectedEdl.skipped/.rejected)
 
 
 class SelectedEdl(Edl):
-    """An Edl plus the items that had to be skipped during selected replay."""
+    """An Edl plus the items that had to be skipped/rejected during selected replay."""
 
     skipped: list[PlanItem] = Field(default_factory=list)
+    rejected: list[PlanItem] = Field(default_factory=list)
 
 
 def _get(step: Any, key: str, default: Any = None) -> Any:
@@ -121,15 +125,40 @@ def plan_items(edl_before: Edl, steps: list[Any]) -> list[PlanItem]:
     return items
 
 
-def apply_selected(edl_before: Edl, items: list[PlanItem], selected_ids: set[str] | list[str] | tuple[str, ...]) -> Edl:
-    """Re-apply selected items in original order; return skipped dependent items in `.skipped`."""
+def apply_selected(
+    edl_before: Edl,
+    items: list[PlanItem],
+    selected_ids: set[str] | list[str] | tuple[str, ...],
+    indexes: dict[str, MediaIndex] | None = None,
+    *,
+    intent: str = "",
+) -> SelectedEdl:
+    """Re-apply selected items in original order on the rebuilt timeline.
+
+    Timeline-dependent tools (`set_aspect`, or any tool when `indexes` is given)
+    re-run via `run_tool` so crops recompute for the current clip count; other
+    tools without `indexes` reuse their stored patch. Failures are recorded with
+    their reason in `.skipped` and `.rejected` instead of silently dropping them.
+    """
     wanted = set(selected_ids)
     current = SelectedEdl(**edl_before.model_dump())
     for item in items:
         if item.id not in wanted:
             continue
         try:
-            current = apply_patch(current, item.patch)
-        except PatchError:
-            current = current.model_copy(update={"skipped": [*current.skipped, item]})
+            if item.tool == "set_aspect" or indexes is not None:
+                ctx = ToolContext(edl=current, indexes=indexes or {}, intent=intent)
+                patch = run_tool(item.tool, item.args, ctx)
+            else:
+                patch = item.patch
+            if patch.ops:
+                current = apply_patch(current, patch)
+        except (ToolError, PatchError, ValidationError) as exc:
+            failed = item.model_copy(update={"error": str(exc)})
+            current = current.model_copy(
+                update={
+                    "skipped": [*current.skipped, failed],
+                    "rejected": [*current.rejected, failed],
+                }
+            )
     return current

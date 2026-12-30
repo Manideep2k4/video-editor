@@ -302,3 +302,47 @@ def test_cli_indic_language_validation_and_distinct_cache_params(monkeypatch, tm
     assert indic_asr["engine"] == "indic"
     assert indic_asr["decoder"] == "rnnt"
     assert indic_asr["language"] == "te"
+
+
+def test_manifest_written_to_file_for_2000_pieces_keeps_argv_short(monkeypatch):
+    import subprocess
+
+    import numpy as np
+
+    import editor.index.asr_indic as mod
+    from editor.index.indic_worker import _read_manifest
+
+    # 2000 long piece paths would produce ~160 KB of inline JSON (way over the
+    # Windows 32K command-line limit); via a manifest file argv stays tiny.
+    windows = [(i * 0.01, i * 0.01 + 0.009) for i in range(2000)]
+    monkeypatch.setattr(mod.vad, "_decode_audio", lambda path: np.zeros(20 * 16000, dtype=np.float32))
+    monkeypatch.setattr(mod.vad, "detect_speech_spans", lambda path: [Span(s=0.0, e=20.0)])
+    monkeypatch.setattr(mod, "_plan_pieces", lambda spans, audio_s: windows)
+    monkeypatch.setattr(mod, "_write_piece_wav", lambda p, samples, sr: Path(p).write_bytes(b"RIFF"))
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        m_arg = cmd[cmd.index("--manifest") + 1]
+        assert not m_arg.strip().startswith("[")  # file path, not inline JSON
+        m_path = Path(m_arg)
+        assert m_path.is_file() and m_path.name == "manifest.json"
+        wavs = json.loads(m_path.read_text(encoding="utf-8"))
+        # Real worker manifest reader must accept the same file path.
+        assert _read_manifest(m_arg) == wavs
+        seen.update(
+            wav_count=len(wavs),
+            unique=len(set(wavs)),
+            manifest_chars=len(m_path.read_text(encoding="utf-8")),
+            argv_chars=sum(len(str(a)) for a in cmd),
+            argv_count=len(cmd),
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"results": []}', stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    t = IndicTranscriber("te", decoder="ctc", worker_cmd=["fake-worker"])
+    assert t.transcribe("input.mp4") == []
+    assert seen["wav_count"] == seen["unique"] == 2000
+    assert seen["manifest_chars"] > 50_000  # proves inline JSON would exceed argv limits
+    assert seen["argv_count"] < 20
+    assert seen["argv_chars"] < 2000

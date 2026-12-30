@@ -10,26 +10,16 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...media_probe import probe_display_size
 from .base import VideoFrame
 
 
 def scaled_size(
     path: str | Path, *, width: int, ffprobe: str = "ffprobe"
 ) -> tuple[int, int]:
-    """Keep the source aspect ratio when scaling to `width` (even height)."""
-    done = subprocess.run(
-        [
-            ffprobe, "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path),
-        ],
-        capture_output=True,
-        text=True, check=False,
-    )
-    try:
-        sw, sh = (int(v) for v in done.stdout.strip().replace(",", " ").split()[:2])
-    except (ValueError, StopIteration):
-        return width, width
-    if sw <= 0 or sh <= 0:
+    """Keep the display aspect ratio (after rotation) when scaling to `width` (even height)."""
+    sw, sh, _rot = probe_display_size(path, ffprobe=ffprobe)
+    if not sw or not sh or sw <= 0 or sh <= 0:
         return width, width
     height = max(2, round((sh * width / sw) / 2) * 2)
     return width, height

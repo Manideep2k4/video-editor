@@ -17,11 +17,14 @@ Next steps, in order:
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import Protocol
 
+from ..cli_errors import FriendlyCliError, one_line
 from ..text import visible_len
 from .fillers import HESITATIONS
 from .fillers import detect_fillers as _detect_fillers_by_kind
@@ -37,14 +40,81 @@ class Transcriber(Protocol):
         ...
 
 
+_TIME_RE = re.compile(r"time=(-?\d+):(\d+):([\d.]+)")
+
+
+def _positive_seconds(value: object) -> float | None:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) and out > 0 else None
+
+
 def probe_duration(path: str, ffprobe: str = "ffprobe") -> float:
+    """Media duration: format.duration -> longest stream duration -> ffmpeg decode time=.
+
+    Raises FriendlyCliError (one line) when every source fails; FileNotFoundError
+    for a missing ffprobe/ffmpeg binary is left to cli_errors for PATH hints.
+    """
     out = subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", path],
+        [
+            ffprobe, "-v", "error", "-show_entries",
+            "format=duration:stream=duration", "-of", "json", path,
+        ],
         capture_output=True,
         text=True,
-        check=True,
-    ).stdout
-    return float(json.loads(out)["format"]["duration"])
+        check=False,
+    )
+    data: dict = {}
+    if out.returncode == 0 and out.stdout:
+        try:
+            parsed = json.loads(out.stdout)
+            if isinstance(parsed, dict):
+                data = parsed
+        except ValueError:
+            data = {}
+
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    dur = _positive_seconds(fmt.get("duration"))
+    if dur is not None:
+        return dur
+
+    stream_durs = [
+        d
+        for d in (
+            _positive_seconds(s.get("duration"))
+            for s in (data.get("streams") or [])
+            if isinstance(s, dict)
+        )
+        if d is not None
+    ]
+    if stream_durs:
+        return max(stream_durs)
+
+    try:
+        # Keep default loglevel so ffmpeg writes `time=` progress stamps to stderr.
+        dec = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-i", str(path), "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        dec = None
+    if dec is not None:
+        stamps = _TIME_RE.findall(dec.stderr or "")
+        if stamps:
+            h, m, s = (float(v) for v in stamps[-1])
+            last_t = h * 3600 + m * 60 + s
+            if math.isfinite(last_t) and last_t > 0:
+                return last_t
+
+    raise FriendlyCliError(
+        f"cannot read duration from input media '{one_line(path, 120)}': "
+        "ffprobe reported no duration and ffmpeg decode found no timestamps"
+    )
 
 
 def _norm(token: str) -> str:
@@ -178,28 +248,26 @@ def build_index(
     cache=None,
     cache_params: dict | None = None,
     jobs: int = 1,
+    media_hash: str | None = None,
 ) -> MediaIndex:
     """Build a MediaIndex. Optional `cache` (editor.index.cache module-like) stores stage outputs."""
     from concurrent.futures import ThreadPoolExecutor
 
     duration = probe_duration(path)
-    media_hash = None
+    # Compute the video hash once on the calling thread before worker threads start;
+    # hashing lazily inside _get/_put raced across threads and re-read the file.
+    if media_hash is None and cache is not None:
+        media_hash = cache.file_sha256(path)
     cp = dict(cache_params or {})
 
     def _get(stage, params):
-        nonlocal media_hash
         if cache is None:
             return None
-        if media_hash is None:
-            media_hash = cache.file_sha256(path)
         return cache.get(cache.cache_root(), cache.make_key(media_hash=media_hash, stage=stage, params=params))
 
     def _put(stage, params, value):
-        nonlocal media_hash
         if cache is None:
             return
-        if media_hash is None:
-            media_hash = cache.file_sha256(path)
         cache.put(cache.cache_root(), cache.make_key(media_hash=media_hash, stage=stage, params=params), value)
 
     def run_asr():
@@ -227,8 +295,19 @@ def build_index(
         _put("silences", params, [s.model_dump() for s in sil])
         return sil
 
+    audio_cache_params = dict(cp.get("audio_classes") or {"enabled": bool(audio_classifier)})
+    if audio_classifier is not None or audio_cache_params.get("enabled"):
+        head_p = audio_cache_params.get("head_path") or getattr(audio_classifier, "head_path", None)
+        hp = Path(str(head_p)) if head_p else None
+        audio_cache_params["head_path"] = str(hp) if hp is not None else ""
+        audio_cache_params["head_sha256"] = (
+            cache.file_sha256(hp)
+            if cache is not None and hp is not None and hp.is_file()
+            else None
+        )
+
     def run_audio():
-        params = {"v": 1, "duration": duration, **cp.get("audio_classes", {"enabled": bool(audio_classifier)})}
+        params = {"v": 1, "duration": duration, **audio_cache_params}
         cached = _get("audio_classes", params)
         if cached is not None:
             return cached

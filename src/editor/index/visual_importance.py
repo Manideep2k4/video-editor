@@ -139,14 +139,16 @@ def embed_frames(frames: np.ndarray, device: str = "auto", batch_size: int = 16)
 
 
 def embed_video_to_sidecar(
-    video: str | Path, *, device: str = "auto", clip_s: float = CLIP_S, cache=None, cache_params: dict | None = None
+    video: str | Path, *, device: str = "auto", clip_s: float = CLIP_S, cache=None, cache_params: dict | None = None,
+    media_hash: str | None = None,
 ) -> Path | None:
     """Extract CLIP clip embeddings and save <video>.clip.npz; None when skipped."""
     params = {"v": 1, "clip_s": clip_s, "model": MODEL_NAME, "size": FRAME_SIZE, "device": device, **(cache_params or {})}
     out = sidecar_path(video)
+    h: str | None = None
     if cache is not None:
         try:
-            h = cache.file_sha256(video)
+            h = media_hash or cache.file_sha256(video)
             key = cache.make_key(media_hash=h, stage="clip_sidecar", params=params)
             hit = cache.get(cache.cache_root(), key)
             if hit and out.exists():
@@ -162,9 +164,8 @@ def embed_video_to_sidecar(
     if emb is None:
         return None
     np.savez(out, features=emb)
-    if cache is not None:
+    if cache is not None and h is not None:
         try:
-            h = cache.file_sha256(video)
             key = cache.make_key(media_hash=h, stage="clip_sidecar", params=params)
             cache.put(cache.cache_root(), key, {"sidecar": str(out), "t": len(emb)})
         except Exception:  # noqa: BLE001, S110

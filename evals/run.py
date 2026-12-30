@@ -24,6 +24,7 @@ from editor.agent.loop import run_agent
 from editor.agent.planner import RuleBasedPlanner
 from editor.edl import Source, new_edl
 from editor.index import MediaIndex
+from editor.media_probe import stream_display_size
 from editor.render import build_command, to_srt
 
 from . import make_fixtures, metrics
@@ -44,7 +45,8 @@ def _probe(path: Path) -> dict:
     out = subprocess.run(
         [
             "ffprobe", "-v", "error", "-show_entries",
-            "format=duration:stream=codec_type,width,height", "-of", "json", str(path),
+            "format=duration:stream=codec_type,width,height:stream_side_data=rotation:stream_tags=rotate",
+            "-of", "json", str(path),
         ],
         check=True,
         capture_output=True,
@@ -55,10 +57,14 @@ def _probe(path: Path) -> dict:
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    try:
+        w, h, _rot = stream_display_size(video) if video else (0, 0, 0)
+    except (KeyError, TypeError, ValueError):
+        w, h = 0, 0
     return {
         "duration_s": float(data["format"]["duration"]),
-        "width": int(video.get("width") or 0),
-        "height": int(video.get("height") or 0),
+        "width": w,
+        "height": h,
         "has_audio": audio is not None,
     }
 

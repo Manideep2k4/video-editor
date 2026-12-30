@@ -150,7 +150,8 @@ def build_command(
         height = max(2, int(height * scale) // 2 * 2)
     index_of = {s.id: i for i, s in enumerate(edl.sources)}
     # Keep the source's native sample rate/channels. Only resample when multiple
-    # audio sources disagree, and then match the first source instead of 48 kHz stereo.
+    # audio sources disagree, and then convert every clip to the first known
+    # source's format so concat receives matching audio segments.
     probed_audio = {
         s.id: _probe_audio(s.path, ffmpeg) for s in edl.sources if s.has_audio
     }
@@ -186,9 +187,7 @@ def build_command(
             if c.speed != 1.0:
                 a += f",atempo={c.speed:g}"  # validator keeps speed within atempo's 0.5-2.0
             if needs_normalise:
-                rate, channels = probed_audio.get(c.source_id) or (target_rate, target_channels)
-                layout = _LAYOUTS.get(channels, "stereo")
-                a += f",aformat=sample_rates={rate}:channel_layouts={layout}"
+                a += f",aformat=sample_rates={target_rate}:channel_layouts={target_layout}"
             a += f"[a{n}]"
         else:
             seconds = (c.end - c.start) / c.speed
@@ -237,6 +236,8 @@ def build_command(
         preset,
         "-crf",
         str(crf),
+        "-pix_fmt",
+        "yuv420p",
         "-c:a",
         "aac",
         "-b:a",

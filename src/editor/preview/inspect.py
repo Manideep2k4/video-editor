@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 
 from ..edl import Edl
+from ..media_probe import stream_display_size
 from ..render import program_cues
 from .schema import PreviewResult
 
@@ -54,17 +55,22 @@ def probe_media(path: str | Path, ffprobe: str = "ffprobe") -> dict:
     out = _run(
         [
             ffprobe, "-v", "error", "-show_entries",
-            "format=duration:stream=codec_type,width,height,nb_frames", "-of", "json", str(path),
+            "format=duration:stream=codec_type,width,height,nb_frames:stream_side_data=rotation:stream_tags=rotate",
+            "-of", "json", str(path),
         ]
     )
     data = json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else {}
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    try:
+        w, h, _rot = stream_display_size(video) if video else (0, 0, 0)
+    except (KeyError, TypeError, ValueError):
+        w, h = 0, 0
     return {
         "duration_s": float(data.get("format", {}).get("duration") or 0.0),
-        "width": int(video.get("width") or 0),
-        "height": int(video.get("height") or 0),
+        "width": w,
+        "height": h,
         "frames": int(video.get("nb_frames") or 0),
         "has_audio": audio is not None,
     }

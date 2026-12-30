@@ -12,6 +12,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
+import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -54,11 +57,29 @@ def get(root: Path, key: str) -> Any | None:
 
 def put(root: Path, key: str, value: Any) -> Path | None:
     path = _entry_path(root, key)
+    tmp_name: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"key": key, "value": value}, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        # Unique temp file in the same directory so concurrent writers (threads or
+        # processes) never clobber a shared .tmp before atomic os.replace.
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.stem}.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"key": key, "value": value}, ensure_ascii=False))
+        # Windows can raise a transient sharing violation when another writer or
+        # an AV scan briefly holds the destination; back off briefly and retry.
+        for attempt in range(12):
+            try:
+                os.replace(tmp_name, path)
+                break
+            except PermissionError:
+                if attempt == 11:
+                    raise
+                time.sleep(min(0.05, 0.005 * (attempt + 1)))
+        tmp_name = None
         return path
     except Exception:  # noqa: BLE001
         return None
+    finally:
+        if tmp_name is not None:
+            with suppress(OSError):
+                Path(tmp_name).unlink(missing_ok=True)

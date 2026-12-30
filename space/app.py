@@ -18,10 +18,12 @@ import gradio as gr
 from editor.agent import FallbackPlanner, LLMPlanner, RuleBasedPlanner, run_agent
 from editor.agent.plan_items import PlanItem, apply_selected, plan_items
 from editor.edl import Edl, Source, new_edl
+from editor.index import MediaIndex
 from editor.index.asr_groq import GroqTranscriber
 from editor.index.pipeline import build_index
 from editor.llm import OpenAICompatClient
 from editor.llm.providers import PRESETS
+from editor.media_probe import probe_display_size
 from editor.render import build_command, to_srt
 from limits import friendly_error, validate_upload
 
@@ -68,16 +70,9 @@ def _with_groq_key(api_key: str, fn):
 
 
 def _probe_size(path: str) -> tuple[int | None, int | None]:
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-             "stream=width,height", "-of", "csv=p=0", path],
-            capture_output=True, text=True, check=True,
-        )
-        w, h = done.stdout.strip().split(",")[:2]
-        return int(w), int(h)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None, None
+    """Rotation-aware (display_width, display_height) of the first video stream."""
+    dw, dh, _rot = probe_display_size(path)
+    return dw, dh
 
 
 def _item_label(item: dict) -> str:
@@ -107,6 +102,7 @@ def _build_state(video_path: str, instruction: str, api_key: str, languages: lis
             "video_path": os.path.abspath(video_path),
             "instruction": instruction,
             "edl_before": edl.model_dump(),
+            "indexes": {"v1": index.model_dump()},
             "items": [i.model_dump() for i in items],
             "planner": result.planner,
             "clarification": result.clarification,
@@ -150,7 +146,13 @@ def render_selected(state, selected_ids, quality):
         plan = [PlanItem.model_validate(it) for it in state["items"]]
         chosen_ids = set(selected_ids or [])
         wanted = {it.id for it in plan if it.id in chosen_ids or _item_label(it.model_dump()) in chosen_ids}
-        result = apply_selected(edl_before, plan, wanted)
+        indexes = {
+            k: MediaIndex.model_validate(v)
+            for k, v in (state.get("indexes") or {}).items()
+        } or None
+        result = apply_selected(
+            edl_before, plan, wanted, indexes, intent=state.get("instruction") or ""
+        )
 
         _cleanup_state_dir(state)
         workdir = Path(tempfile.mkdtemp(prefix="editor-space-"))
@@ -171,6 +173,7 @@ def render_selected(state, selected_ids, quality):
             "selected_ids": sorted(wanted),
             "items": state.get("items", []),
             "skipped": [i.model_dump() for i in result.skipped],
+            "rejected": [i.model_dump() for i in result.rejected],
         }
         plan_path.write_text(json.dumps(plan_doc, indent=2, ensure_ascii=False), encoding="utf-8")
         return str(out_path), str(srt_path), str(plan_path), state

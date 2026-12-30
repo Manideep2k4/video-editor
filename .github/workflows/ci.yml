@@ -16,5 +16,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install package
         run: pip install -e ".[dev]"
+      - name: Ruff lint
+        run: ruff check .
+      - name: Codemap freshness
+        run: python tools/codemap.py --check
       - name: Run tests
         run: pytest -q

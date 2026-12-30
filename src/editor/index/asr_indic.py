@@ -165,7 +165,7 @@ class IndicTranscriber:
 
     `worker_cmd` is a test hook replacing the subprocess command (e.g.
     `[sys.executable, "fake_worker.py"]`); the worker arguments `--lang`,
-    `--decoder` and `--manifest` (JSON list of wav paths) are appended to it.
+    `--decoder` and `--manifest` (path to a JSON file of wav paths) are appended to it.
     """
 
     def __init__(self, language, decoder="ctc", python=None, worker_cmd=None):
@@ -217,10 +217,16 @@ class IndicTranscriber:
                 if self.worker_cmd is not None
                 else [str(self.python), str(WORKER_PATH)]
             )
+            # Pass a manifest file path, not inline JSON: thousands of piece paths
+            # would exceed OS argv length limits.
+            manifest_path = tmp_dir / "manifest.json"
+            manifest_path.write_text(
+                json.dumps(wav_paths, ensure_ascii=False), encoding="utf-8"
+            )
             cmd += [
                 "--lang", self.language,
                 "--decoder", self.decoder,
-                "--manifest", json.dumps(wav_paths, ensure_ascii=False),
+                "--manifest", str(manifest_path),
             ]
             env = dict(os.environ)
             env["PYTHONIOENCODING"] = "utf-8"

@@ -32,7 +32,15 @@ def test_vertical_output_resolution(edl):
 
 def test_landscape_output_from_a_portrait_source_does_not_upscale():
     edl = new_edl([Source(id="v1", path="a.mp4", duration_s=10, width=478, height=850)])
+    edl.output.aspect = "16:9"  # explicit landscape output request
     assert output_size(edl) == (478, 268)
+
+
+def test_portrait_source_defaults_to_portrait_aspect():
+    edl = new_edl([Source(id="v1", path="a.mp4", duration_s=10, width=180, height=320)])
+    assert edl.output.aspect == "9:16"
+    w, h = output_size(edl)
+    assert h > w
 
 
 def test_preview_kwargs_lower_resolution_and_encoder_cost(edl):
@@ -105,8 +113,11 @@ def test_audio_normalises_when_sources_differ(monkeypatch):
     monkeypatch.setattr(ff, "_probe_audio", fake_probe)
     cmd = build_command(edl, "o.mp4")
     graph = cmd[cmd.index("-filter_complex") + 1]
-    assert "aformat=sample_rates=22050:channel_layouts=mono" in graph
-    assert "aformat=sample_rates=48000:channel_layouts=stereo" in graph
+    # Every clip converts to one shared target (the first known source's format)
+    # so concat receives matching audio segments.
+    target = "aformat=sample_rates=22050:channel_layouts=mono"
+    assert graph.count(target) == 2
+    assert "sample_rates=48000" not in graph
 
 
 def test_silent_source_uses_first_known_audio_format(monkeypatch):
@@ -162,3 +173,78 @@ def test_real_render_has_the_expected_duration(tmp_path):
         text=True,
     ).stdout
     assert float(json.loads(probe)["format"]["duration"]) == pytest.approx(5.0, abs=0.25)
+
+
+@pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed"
+)
+def test_ten_bit_source_renders_to_yuv420p(tmp_path):
+    src = tmp_path / "ten_bit.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:v", "libx264", "-preset", "ultrafast",
+            "-pix_fmt", "yuv420p10le", "-profile:v", "high10",
+            "-c:a", "aac", "-t", "2", str(src),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    src_pix = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", str(src)],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert src_pix == "yuv420p10le"
+
+    edl = new_edl([
+        Source(id="v1", path=str(src), duration_s=2.0, width=160, height=90, has_audio=True)
+    ])
+    out = tmp_path / "out_8bit.mp4"
+    cmd = build_command(edl, str(out), quality="fast")
+    assert cmd[cmd.index("-crf") + 2 : cmd.index("-crf") + 4] == ["-pix_fmt", "yuv420p"]
+    subprocess.run(cmd, check=True, capture_output=True)
+
+    pix = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", str(out)],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert pix == "yuv420p"
+
+
+@pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed"
+)
+def test_mixed_16k_mono_and_48k_stereo_sources_render(tmp_path):
+    src_a = tmp_path / "a_16k_mono.mp4"
+    src_b = tmp_path / "b_48k_stereo.mp4"
+    for out, rate, ch, freq in ((src_a, 16000, 1, 440), (src_b, 48000, 2, 880)):
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15:duration=2",
+                "-f", "lavfi", "-i", f"sine=frequency={freq}:duration=2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-ar", str(rate), "-ac", str(ch), "-c:a", "aac", "-t", "2", str(out),
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+    edl = new_edl([
+        Source(id="a", path=str(src_a), duration_s=2.0, width=160, height=90, has_audio=True),
+        Source(id="b", path=str(src_b), duration_s=2.0, width=160, height=90, has_audio=True),
+    ])
+    out = tmp_path / "mixed_out.mp4"
+    subprocess.run(build_command(edl, str(out), quality="fast"), check=True, capture_output=True)
+
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=sample_rate,channels", "-of", "json", str(out)],
+        check=True, capture_output=True, text=True,
+    ).stdout)["streams"][0]
+    assert int(probe["sample_rate"]) == 16000
+    assert int(probe["channels"]) == 1

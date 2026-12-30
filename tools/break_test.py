@@ -476,7 +476,7 @@ def run_fixture_matrix(
             if not idx_path.is_file():
                 extra_notes.append("index step produced no JSON (missing --index file)")
             if fx.info.get("rotations"):
-                extra_notes.append(f"rotate={fx.info['rotations'][0]} (coded dims used by CLI)")
+                extra_notes.append(f"rotate={fx.info['rotations'][0]} (display dims used by CLI)")
             if pr.timed_out:
                 cause = f"editor.agent '{instruction}' exceeded {TIMEOUT_S}s timeout"
             elif cls == "TRACEBACK":

@@ -241,7 +241,12 @@ def _build_classifier(args: argparse.Namespace):
     device = _resolve_device(args.device)
     head_path = args.audio_classes or str(default_head_path())
     print(f"labelling audio content with {head_path} ({device})...", file=sys.stderr)
-    return lambda p: classify_audio(p, head_path=head_path, device=device)
+
+    def _classify(p):
+        return classify_audio(p, head_path=head_path, device=device)
+
+    _classify.head_path = head_path
+    return _classify
 
 
 def _make_visual_job(args: argparse.Namespace, cache_mod):
@@ -251,9 +256,14 @@ def _make_visual_job(args: argparse.Namespace, cache_mod):
 
     device = _resolve_device(args.device)
     print(f"embedding visual clips with CLIP ({device})...", file=sys.stderr)
-    return lambda: embed_video_to_sidecar(
-        args.video, device=device, cache=cache_mod, cache_params={"v": 1}
-    )
+
+    def _job(media_hash: str | None = None):
+        return embed_video_to_sidecar(
+            args.video, device=device, cache=cache_mod, cache_params={"v": 1},
+            media_hash=media_hash,
+        )
+
+    return _job
 
 
 def _build_cache_params(
@@ -273,8 +283,13 @@ def _build_cache_params(
                 "engine": "local", "model": args.model, "language": args.language,
                 "device": args.device, "lib": "faster-whisper",
             })
+    from .audio_head import default_head_path
+
+    head_str = "" if classifier is None else str(
+        getattr(classifier, "head_path", "") or args.audio_classes or default_head_path()
+    )
     audio_params = {
-        "enabled": bool(classifier), "head_path": str(args.audio_classes or ""),
+        "enabled": bool(classifier), "head_path": head_str,
         "device": args.device, "encoder": "MIT/ast-finetuned-audioset-10-10-0.4593",
     }
     return {"asr": asr_params, "audio_classes": audio_params}
@@ -283,18 +298,29 @@ def _build_cache_params(
 def _run_build_index(
     args: argparse.Namespace, transcriber, classifier, cache_mod, cache_params: dict, visual_job
 ):
-    # run visual sidecar in parallel with the main index stages when jobs>1
+    # run visual sidecar in parallel with the main index stages when jobs>1;
+    # when visual_job also needs the video hash, compute it once on this thread
+    # up front so worker threads never hash concurrently. Otherwise build_index
+    # hashes once on its own calling thread before its worker pool starts.
     from concurrent.futures import ThreadPoolExecutor
 
+    video_hash = (
+        cache_mod.file_sha256(args.video)
+        if visual_job is not None and cache_mod is not None and Path(args.video).is_file()
+        else None
+    )
     with ThreadPoolExecutor(max_workers=max(1, int(args.jobs))) as ex:
-        vis_f = ex.submit(visual_job) if visual_job and int(args.jobs) > 1 else None
+        vis_f = (
+            ex.submit(visual_job, video_hash)
+            if visual_job and int(args.jobs) > 1 else None
+        )
         index = build_index(
             args.source_id, args.video, transcriber, use_vad=args.vad,
             audio_classifier=classifier, cache=cache_mod, cache_params=cache_params,
-            jobs=args.jobs,
+            jobs=args.jobs, media_hash=video_hash,
         )
         if visual_job and vis_f is None:
-            visual_job()
+            visual_job(video_hash)
         elif vis_f is not None:
             vis_f.result()
     return index

@@ -5,7 +5,7 @@
 """Standalone IndicConformer worker — runs inside .venv-indic, never imports editor.
 
     .venv-indic/Scripts/python.exe src/editor/index/indic_worker.py \
-        --lang te --decoder ctc --manifest '["piece0.wav", "piece1.wav"]'
+        --lang te --decoder ctc --manifest manifest.json
 
 --manifest accepts either a JSON list of wav path strings or a path to a JSON file
 containing that list. Dependencies: stdlib + torch/onnxruntime/transformers (audio
@@ -137,7 +137,7 @@ def _load_wav(path: str):
 
 def _read_manifest(spec: str) -> list[str]:
     s = spec.strip()
-    raw = s if s.startswith("[") else Path(spec).read_text(encoding="utf-8")
+    raw = s if s.startswith("[") else Path(s).read_text(encoding="utf-8")
     data = json.loads(raw)
     if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
         raise ValueError("--manifest must be a JSON list of wav path strings (or a file path to one)")

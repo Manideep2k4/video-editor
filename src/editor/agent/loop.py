@@ -102,18 +102,49 @@ def _has_over_removal(findings: list[Finding]) -> bool:
     return any(f.severity == "error" and f.code == "over_removal" for f in findings)
 
 
-def _replay_applied(edl: Edl, steps: list[Step], skip_ids: set[int]) -> Edl:
+def _replay_applied(
+    edl: Edl,
+    steps: list[Step],
+    skip_ids: set[int],
+    indexes: dict[str, MediaIndex] | None = None,
+    *,
+    intent: str = "",
+) -> tuple[Edl, list[Step]]:
+    """Rebuild the timeline by re-running non-skipped applied tools on the current timeline.
+
+    Re-running (instead of replaying stored patches) recomputes timeline-dependent
+    ops such as set_aspect's SetClipCrops for the current clip count. A step whose
+    re-run fails is returned with status 'rejected' and the reason in `error`.
+    """
     current = edl
+    new_steps: list[Step] = []
     for i, step in enumerate(steps):
-        if i in skip_ids or step.status != "applied" or step.patch is None or not step.patch.ops:
+        if i in skip_ids or step.status != "applied":
+            new_steps.append(step)
             continue
+        ctx = ToolContext(edl=current, indexes=indexes or {}, intent=intent)
         try:
-            current = apply_patch(current, step.patch)
-        except PatchError:
-            # A later patch computed on the cut timeline may not fit without the cut
-            # (e.g. SetClipCrops crop count); keep the timeline without that patch.
+            patch = run_tool(step.tool, step.params, ctx)
+            if patch.ops:
+                current = apply_patch(current, patch)
+        except (ToolError, PatchError, ValidationError) as exc:
+            new_steps.append(
+                step.model_copy(
+                    update={"status": "rejected", "error": str(exc), "ops": 0, "patch": None}
+                )
+            )
             continue
-    return current
+        new_steps.append(
+            step.model_copy(
+                update={
+                    "status": "applied" if patch.ops else "no_change",
+                    "note": patch.note,
+                    "ops": len(patch.ops),
+                    "patch": patch,
+                }
+            )
+        )
+    return current, new_steps
 
 
 def _step_removal_ratio(edl: Edl, step: Step, fallback: float) -> float:
@@ -151,24 +182,27 @@ def _skip_over_removing_cuts(
         return current, steps, findings, []
 
     skipped_ids: set[int] = set()
-    cand, cand_findings = current, findings
+    cand, cand_steps, cand_findings = current, steps, findings
     for idx in sorted(ratios, key=lambda i: ratios[i], reverse=True):
         skipped_ids.add(idx)
-        cand = _replay_applied(edl, steps, skipped_ids)
+        cand, cand_steps = _replay_applied(
+            edl, steps, skipped_ids, indexes, intent=intent
+        )
         cand_findings = check_edit(intent, edl, cand, indexes)
         if not _has_over_removal(cand_findings):
             break
 
     warnings: list[str] = []
     new_steps: list[Step] = []
-    for i, s in enumerate(steps):
+    for i, s in enumerate(cand_steps):
         if i in skipped_ids:
+            orig = steps[i]
             body = (
-                f"skipped '{s.tool}': it would remove {ratios[i]:.0%} of the video "
+                f"skipped '{orig.tool}': it would remove {ratios[i]:.0%} of the video "
                 "(mostly non-speech). Re-run with --allow-large-cut to apply."
             )
             warnings.append(body)
-            s = s.model_copy(update={"status": "skipped", "error": body})
+            s = orig.model_copy(update={"status": "skipped", "error": body})
         new_steps.append(s)
     return cand, new_steps, cand_findings, warnings
 

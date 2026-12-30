@@ -87,9 +87,17 @@ class Edl(BaseModel):
 
 
 def new_edl(sources: list[Source]) -> Edl:
-    """An untouched edit: each source played in full, in order."""
+    """An untouched edit: each source played in full, in order.
+
+    A single portrait source (display height > width) defaults to 9:16 so an
+    edit that never asks for an aspect ratio does not crop it to landscape.
+    """
     clips = [
         Clip(id=f"c{i}", source_id=s.id, start=0.0, end=s.duration_s)
         for i, s in enumerate(sources, start=1)
     ]
-    return Edl(sources=sources, clips=clips)
+    edl = Edl(sources=sources, clips=clips)
+    src = sources[0] if len(sources) == 1 else None
+    if src is not None and src.width and src.height and src.height > src.width:
+        edl.output.aspect = "9:16"
+    return edl
