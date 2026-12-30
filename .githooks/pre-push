@@ -1,0 +1,34 @@
+#!/bin/sh
+# Blocks pushes that would fail GitHub Actions CI.
+# Enable once per clone: python tools/preflight.py --install-hooks
+# Bypass once (only if you know why): git push --no-verify
+
+has_commits=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in
+        *[!0]*) has_commits=1 ;;
+    esac
+done
+
+if [ "$has_commits" -ne 1 ]; then
+    exit 0
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT" || exit 1
+
+PY=$(git config --get hooks.preflightpython || true)
+if [ -z "$PY" ] || [ ! -f "$PY" ]; then
+    if [ -f "$ROOT/.venv/Scripts/python.exe" ]; then
+        PY="$ROOT/.venv/Scripts/python.exe"
+    elif [ -f "$ROOT/.venv/bin/python" ]; then
+        PY="$ROOT/.venv/bin/python"
+    elif command -v python >/dev/null 2>&1; then
+        PY=$(command -v python)
+    else
+        PY=$(command -v python3)
+    fi
+fi
+
+echo "Running pre-push CI checks (python tools/preflight.py)..."
+"$PY" tools/preflight.py

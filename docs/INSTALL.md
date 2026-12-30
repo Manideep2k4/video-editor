@@ -204,6 +204,17 @@ python -m uvicorn editor.api.main:app
 
 Provides health, `POST /projects` (pass index JSONs in `indexes`), EDL chat and undo routes. The store is **in memory** (prototype only: no database, persistent job queue or auth). `EDITOR_SKIP_DOTENV=1` prevents loading `.env` for offline smoke checks.
 
+## Before pushing (avoid CI-only failures)
+
+CI (`.github/workflows/ci.yml`) runs on Python 3.12 with only `.[dev]` installed and `apt` ffmpeg, in parallel on `ubuntu-latest` (ffmpeg 8.x) and `ubuntu-24.04` (ffmpeg 6.1) so version-specific output changes are caught on every push and pull request. `workflow_dispatch` is enabled too, so you can re-run CI from the GitHub Actions tab without pushing an empty commit.
+
+To catch failures **before** they reach GitHub:
+
+- `python tools/preflight.py` — runs CI's exact three checks (`ruff check .`, `python tools/codemap.py --check`, `pytest -q`) with `EDITOR_SKIP_DOTENV=1` and offline HF env vars; exits 1 on the first failing step.
+- `python tools/preflight.py --clean-venv` — builds a temporary venv with only `.[dev]` installed (`pip install -e ".[dev]"`, add `--wheelhouse <dir>` for offline `--no-index` installs and `--python <exe>` to pick a base Python matching that wheel cache) and runs all three checks there. Use this to catch tests that only pass locally because of undeclared extras (`numpy`, `faster_whisper`, etc.).
+- `python tools/preflight.py --install-hooks` — one-time setup per clone: sets `core.hooksPath=.githooks` and records your interpreter in local git config `hooks.preflightpython`. After this, `.githooks/pre-push` runs `tools/preflight.py` automatically on every `git push` and blocks pushes when CI checks fail (skip branch deletions; emergency bypass only via `git push --no-verify`).
+- `tests/test_preflight.py` locks in that preflight matches CI's commands, that the hook is wired up, and that no Python file in `src/`, `tests/`, `tools/`, `evals/` or `space/` uses non-JSON `ffprobe` output (`csv=p=0` etc., which changed format in ffmpeg 8).
+
 ## Extra offline checks
 
 All three run without network or API keys once `ffmpeg` is on `PATH`:

@@ -3,10 +3,17 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Different apt ffmpeg majors (ubuntu-24.04: ffmpeg 6.1, ubuntu-latest: ffmpeg 8.x)
+        # catch ffprobe/ffmpeg output-format drift before merges.
+        os: ["ubuntu-latest", "ubuntu-24.04"]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -192,11 +192,11 @@ def test_ten_bit_source_renders_to_yuv420p(tmp_path):
         check=True,
         capture_output=True,
     )
-    src_pix = subprocess.run(
+    src_pix = json.loads(subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
-         "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", str(src)],
+         "-show_entries", "stream=pix_fmt", "-of", "json", str(src)],
         check=True, capture_output=True, text=True,
-    ).stdout.strip()
+    ).stdout)["streams"][0]["pix_fmt"]
     assert src_pix == "yuv420p10le"
 
     edl = new_edl([
@@ -207,11 +207,11 @@ def test_ten_bit_source_renders_to_yuv420p(tmp_path):
     assert cmd[cmd.index("-crf") + 2 : cmd.index("-crf") + 4] == ["-pix_fmt", "yuv420p"]
     subprocess.run(cmd, check=True, capture_output=True)
 
-    pix = subprocess.run(
+    pix = json.loads(subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
-         "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", str(out)],
+         "-show_entries", "stream=pix_fmt", "-of", "json", str(out)],
         check=True, capture_output=True, text=True,
-    ).stdout.strip()
+    ).stdout)["streams"][0]["pix_fmt"]
     assert pix == "yuv420p"
 
 

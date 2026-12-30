@@ -172,11 +172,11 @@ site/           Static showcase page (index.html)
 research/       Offline benchmark/experiment code (3 folders below); data/models/results never committed
 tests/          Pytest suite (offline unit + real ffmpeg render tests)
 evals/          Synthetic eval runner (evals/run.py), manifest and baseline.json
-tools/          codemap.py (CODEMAP.md generator/checker) and break_test.py (offline break-point harness)
+tools/          codemap.py (CODEMAP.md generator/checker), break_test.py (offline break harness), preflight.py (pre-push CI checks)
 docs/           INSTALL.md (setup/flags), architecture, planner, debugging, adding-things and licence docs
 ```
 
-Root config files: `pyproject.toml` (package metadata, extras, pytest/ruff config), `.env.example`, `.github/workflows/ci.yml` (CI runs on Python 3.12 with `apt` ffmpeg and `.[dev]`).
+Root config files: `pyproject.toml` (package metadata, extras, pytest/ruff config), `.env.example`, `.github/workflows/ci.yml` (CI runs on Python 3.12 with `.[dev]` on `ubuntu-latest` and `ubuntu-24.04` to test two different `apt` ffmpeg versions; can also be re-run manually via GitHub's `workflow_dispatch` button).
 
 Run tests and checks in your dev venv (same commands as CI — `.[dev]` needs no ASR/torch/vision extras):
 
@@ -185,6 +185,8 @@ ruff check .
 python tools/codemap.py --check
 pytest -q
 ```
+
+Before pushing, run `python tools/preflight.py` (runs those exact three CI steps with `.env` loading and Hugging Face network disabled). Once per clone, enable the tracked pre-push hook with `python tools/preflight.py --install-hooks`: every `git push` then runs `tools/preflight.py` automatically and blocks the push if CI would fail. Use `python tools/preflight.py --clean-venv` to also verify inside a fresh temporary `.[dev]`-only venv (catches missing-dependency bugs hidden by extra packages in your dev venv). `tests/test_preflight.py` also forbids non-JSON `ffprobe` output formats anywhere in the codebase so ffmpeg version differences cannot break probing again.
 
 Fresh-venv CI-style check from a clean environment (outside your normal venv, or in a fresh `.venv-ci/` — `.venv-ci/` is git-ignored):
 
@@ -201,8 +203,8 @@ pytest -q
 Linux / macOS use the same commands after `source .venv-ci/bin/activate` instead of `Activate.ps1` (`python3 -m venv .venv-ci` to create).
 
 Measured here on this branch (`EDITOR_SKIP_DOTENV=1`, `HF_HUB_OFFLINE=1`, external sockets/DNS blocked via `sitecustomize` while loopback `127.0.0.1` was allowed for local HTTP tests, pip `--no-index` from a local wheel cache):
-- Main project venv (Python 3.10.7, extra packages installed): **483 passed** (`python -m pytest -q -p no:cacheprovider`, also 483 passed with FFmpeg 8.1 on `PATH`), `ruff check .` and `python tools/codemap.py --check` both pass.
-- Brand-new Python 3.13 venv outside the repo with only `pip install -e ".[dev]"` (installed from local wheel cache with `--no-index`, zero network) and FFmpeg 8.1 on `PATH`: **481 passed, 2 skipped** (`pytest -q -rs -p no:cacheprovider`; the 2 skips are `tests/test_cli_friendly_errors.py` and `tests/test_vad.py` because `faster_whisper` from `[asr]` is not installed), and `ruff check .` and `python tools/codemap.py --check` pass.
+- Main project venv (Python 3.10.7, extra packages installed): **492 passed** (`python -m pytest -q -rs -p no:cacheprovider`), `ruff check .` and `python tools/codemap.py --check` both pass (also via `python tools/preflight.py`).
+- Brand-new Python 3.13 venv outside the repo with only `pip install -e ".[dev]"` (created and checked by `python tools/preflight.py --clean-venv --python <python3.13> --wheelhouse <local cache>` with `--no-index`, zero network, sockets blocked): **490 passed, 2 skipped** (`pytest -q`; the 2 skips are `tests/test_cli_friendly_errors.py` and `tests/test_vad.py` because `faster_whisper` from `[asr]` is not installed), and `ruff check .` and `python tools/codemap.py --check` pass.
 
 Other offline checks (`--help` verified; full notes in [docs/INSTALL.md](docs/INSTALL.md#extra-offline-checks)):
 - `python -m evals.run --synthetic` — verified exit 0, both `gaps` and `moving` synthetic cases print `PASS`; writes git-ignored `evals/report.json`. Adding `--compare evals/baseline.json` also **exits 0** (`no regressions`): the `gaps.caption_coverage` baseline is `0.9774` (intentional clip-boundary and character-budget caption splits leave only a post-cut filler tail and short word pauses uncovered while all non-filler words stay captioned — explained in [evals/README.md](evals/README.md#why-gapscaption_coverage-baseline-is-09774-not-10)).
