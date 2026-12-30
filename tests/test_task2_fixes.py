@@ -456,7 +456,7 @@ def test_groq_no_key_cli_exit2_one_line(capsys, monkeypatch):
 
 
 def test_indic_missing_venv_and_worker_failure_asrerror_and_cli(tmp_path, capsys, monkeypatch):
-    import numpy as np
+    np = pytest.importorskip("numpy")
 
     from editor.index import vad
 

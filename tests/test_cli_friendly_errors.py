@@ -76,6 +76,8 @@ def test_index_missing_ffprobe_is_friendly_exit_2(monkeypatch, tmp_path, capsys)
 
 @needs_ffmpeg
 def test_index_missing_ffmpeg_binary_is_friendly_exit_2(gapped_video, monkeypatch, capsys):
+    # VAD imports faster_whisper before invoking ffmpeg to decode audio.
+    pytest.importorskip("faster_whisper")
     real_run = subprocess.run
 
     def fake_run(cmd, *args, **kwargs):

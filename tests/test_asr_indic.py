@@ -76,7 +76,7 @@ def fake_env(tmp_path, monkeypatch):
         (tmp_path / "canned.json").write_text(json.dumps(kw, ensure_ascii=False), encoding="utf-8")
 
     def mock_audio(duration_s: float, spans: list[tuple[float, float]]):
-        import numpy as np
+        np = pytest.importorskip("numpy")
 
         audio = np.zeros(round(duration_s * vad.SAMPLE_RATE), dtype=np.float32)
         monkeypatch.setattr(vad, "_decode_audio", lambda path, ffmpeg="ffmpeg": audio)
