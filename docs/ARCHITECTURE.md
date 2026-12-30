@@ -12,11 +12,11 @@ This gives us undo and diffs for free, lets us validate every change before a us
 | --- | --- | --- |
 | Browser | Upload, chat, timeline preview on low-res proxies | not started |
 | API (FastAPI) | Auth, projects, EDL versions, job enqueueing | in-memory prototype |
-| Job queue | Redis + Celery now, Temporal later; retries, progress events | stubs only |
-| Index worker (GPU) | ASR, shots, speakers, tracking, lazy VLM captions, embeddings | ASR, silences, face samples/tracks; no lazy VLM captions yet |
+| Job queue | not built; the in-memory API runs agent calls inline | not started |
+| Index worker (GPU) | ASR, shot detection, speakers, tracking, lazy VLM captions, embeddings | ASR, silences, face samples/tracks; no shot detection or lazy VLM captions yet |
 | Agent worker | Planner LLM, typed tools, patch validation, preview verify | LLM planner (free tiers) with keyword fallback, tools, loop, signal-based preview checks; no VLM verify yet |
 | Render worker | ffmpeg for cuts and crops, Remotion for animated captions | ffmpeg command builder with a low-res fast proxy mode |
-| Stores | Postgres + pgvector (projects, EDL versions, index, embeddings), object storage (originals, proxies, renders) | not started |
+| Stores | projects, EDL versions, index and media storage | in-memory dict today; durable store and object storage not started |
 
 ## The EDL
 
@@ -31,7 +31,7 @@ Validator checks: duplicate ids, unknown sources, bad or out-of-range times, cli
 
 ## The media index
 
-Built once per upload and read by tools. Per source: words with timestamps, silences, fillers, shots, face samples, `face_tracks` and optional highlights. Face samples come from the offline Haar detector by default; MediaPipe is optional and needs a local `.tflite` supplied on the command line. Tracks join nearby detections with a nearest-neighbour matcher so one bad frame does not move the crop. Captions of shots are still planned to be lazy, only when a tool needs them.
+Built once per upload and read by tools. Per source: words with timestamps, silences, fillers, face samples, `face_tracks` and optional highlights. Face samples come from the offline Haar detector by default; MediaPipe is optional and needs a local `.tflite` supplied on the command line. Tracks join nearby detections with a nearest-neighbour matcher so one bad frame does not move the crop. Shot detection and lazy VLM shot captions are still planned.
 
 ## Agent loop
 
@@ -49,7 +49,7 @@ Planned, not built: have a VLM check preview frames against the intent; ask one 
 - Clip ids are renumbered after every patch. Stable ids will be needed once comments or per-clip edits exist.
 - Silent audio is synthesized for sources with no audio stream; preview flags a missing audio stream in the output.
 - `set_aspect` uses the median tracked face position per clip, but the crop is still static inside that clip. Subject-tracked reframing needs a crop path per clip.
-- The in-memory project store loses everything on restart; replace it with Postgres before any demo.
+- The in-memory project store loses everything on restart; add durable storage before any demo.
 
 ## Build order
 

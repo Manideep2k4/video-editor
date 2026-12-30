@@ -1,7 +1,7 @@
 ## WHY: Store face positions and tracks for face-aware crops
-## WHAT: analyze_faces samples/detects/tracks; detect_faces is the old flat-list wrapper
+## WHAT: analyze_faces samples/detects/tracks
 ## RAISES: detector/frame errors from the selected backend
-## CHANGE HERE: Analysis defaults or the backward-compatible wrapper
+## CHANGE HERE: Analysis defaults and face-track parameters
 """Face positions and tracks over time, so a vertical crop can follow a speaker.
 
 The default detector is OpenCV's bundled Haar cascade: free, offline, nothing to
@@ -71,11 +71,3 @@ def analyze_faces(
         detector=getattr(face_detector, "name", detector),
         sampled_frames=sampled,
     )
-
-
-def detect_faces(
-    path: str | Path,
-    **kwargs,
-) -> list[Face]:
-    """Backward-compatible entry point: just the flat face sample list."""
-    return analyze_faces(path, **kwargs).faces

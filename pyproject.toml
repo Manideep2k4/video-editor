@@ -38,9 +38,6 @@ gpu = [
     "nvidia-cublas-cu12; platform_system != 'Darwin'",
     "nvidia-cudnn-cu12; platform_system != 'Darwin'",
 ]
-workers = [
-    "celery[redis]>=5.3",
-]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/editor"]

@@ -1,5 +1,5 @@
 ## WHY: Keep the MediaIndex JSON shape stable for old files
-## WHAT: Defines Word (with spk, agree, lang), Shot, FaceTrack, highlights and MediaIndex
+## WHAT: Defines Word (with agree, lang), FaceTrack, highlights and MediaIndex
 ## RAISES: pydantic validation errors on malformed index data
 ## CHANGE HERE: Add only defaulted fields so old JSON keeps loading
 """The media index: what the agent knows about a source, as text and timestamps.
@@ -20,7 +20,6 @@ class Span(BaseModel):
 
 class Word(Span):
     w: str
-    spk: int | None = None
     agree: bool | None = None  # optional second-model agreement; old indexes load without it
     lang: str | None = None  # ISO code of the language used for this word's chunk
 
@@ -34,11 +33,6 @@ class AudioClass(Span):
 
     label: str
     conf: float = Field(default=0.0, ge=0, le=1)
-
-
-class Shot(Span):
-    id: int
-    caption: str | None = None  # filled lazily by a VLM, only when a tool needs it
 
 
 class Segment(Span):
@@ -83,7 +77,6 @@ class MediaIndex(BaseModel):
     silences: list[Span] = Field(default_factory=list)
     audio_classes: list[AudioClass] = Field(default_factory=list)  # empty when classifier off
     fillers: list[Filler] = Field(default_factory=list)
-    shots: list[Shot] = Field(default_factory=list)
     faces: list[Face] = Field(default_factory=list)
     face_tracks: list[FaceTrack] = Field(default_factory=list)
     highlights: list[Segment] = Field(default_factory=list)

@@ -19,7 +19,6 @@ from pathlib import Path
 DEFAULT_ENCODER = "MIT/ast-finetuned-audioset-10-10-0.4593"
 SR = 16_000
 WIN_S = 3.0
-LABELS = ("speech", "music", "noise")
 
 
 def default_head_path() -> Path:

@@ -122,139 +122,205 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
-def _run(args: argparse.Namespace) -> int:
-    supplied = None
-    if args.transcript:
-        from .align_text import parse_transcript
+class _CliExit(Exception):
+    """Internal early exit carrying a CLI return code; caught only inside `_run`."""
 
-        path = Path(args.transcript)
-        try:
-            supplied = parse_transcript(
-                path.read_text(encoding="utf-8"), is_srt=path.suffix.lower() == ".srt"
-            )
-        except ValueError as exc:
-            print(f"transcript error: {exc}", file=sys.stderr)
-            return 1
+    def __init__(self, code: int) -> None:
+        super().__init__(str(code))
+        self.code = code
 
-    transcriber = None
-    if args.engine == "indic":
-        if args.language not in ("te", "hi"):
-            print(
-                f"--engine indic requires --language te or --language hi "
-                f"(one language per file; got {args.language!r})",
-                file=sys.stderr,
-            )
-            return 2
-        if args.asr:
-            try:
-                transcriber = IndicTranscriber(
-                    language=args.language,
-                    decoder=args.decoder,
-                    python=args.indic_python,
-                )
-            except (ValueError, RuntimeError) as exc:
-                print(f"indic ASR error: {exc}", file=sys.stderr)
-                return 2
-    elif args.asr and args.engine == "groq":
-        from ..llm.dotenv import load_dotenv
 
-        load_dotenv()
-        if args.verify_model and args.verify_model == args.model:
-            print("--verify-model must differ from --model; ignoring", file=sys.stderr)
-            args.verify_model = None
-        languages = (
-            [code.strip().lower() for code in args.languages.split(",") if code.strip()]
-            if args.languages else None
+def _parse_transcript_arg(args: argparse.Namespace) -> list[str] | None:
+    if not args.transcript:
+        return None
+    from .align_text import parse_transcript
+
+    path = Path(args.transcript)
+    try:
+        return parse_transcript(
+            path.read_text(encoding="utf-8"), is_srt=path.suffix.lower() == ".srt"
         )
-        if args.chunk_s == 0:
-            chunk_s = None  # explicitly one request
-        elif args.chunk_s is not None:
-            chunk_s = args.chunk_s
-        else:
-            chunk_s = 10.0 if languages and len(languages) >= 2 else 25.0
-        transcriber = GroqTranscriber(
+    except ValueError as exc:
+        print(f"transcript error: {exc}", file=sys.stderr)
+        raise _CliExit(1) from None
+
+
+def _resolve_device(device: str) -> str:
+    if device != "auto":
+        return device
+    try:
+        import torch
+
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        return "cpu"
+
+
+def _build_indic_transcriber(args: argparse.Namespace):
+    if args.language not in ("te", "hi"):
+        print(
+            f"--engine indic requires --language te or --language hi "
+            f"(one language per file; got {args.language!r})",
+            file=sys.stderr,
+        )
+        raise _CliExit(2)
+    if not args.asr:
+        return None
+    try:
+        return IndicTranscriber(
             language=args.language,
-            allowed_languages=languages if not args.language else None,
-            verify_model=args.verify_model,
-            chunk_s=chunk_s,
-            max_attempts=4,
-            compare_indic=args.compare_indic,
+            decoder=args.decoder,
+            python=args.indic_python,
         )
-    elif args.asr:
+    except (ValueError, RuntimeError) as exc:
+        print(f"indic ASR error: {exc}", file=sys.stderr)
+        raise _CliExit(2) from None
+
+
+def _groq_chunk_s(chunk_s_arg: float | None, languages: list[str] | None) -> float | None:
+    if chunk_s_arg == 0:
+        return None  # explicitly one request
+    if chunk_s_arg is not None:
+        return chunk_s_arg
+    return 10.0 if languages and len(languages) >= 2 else 25.0
+
+
+def _build_groq_transcriber(args: argparse.Namespace):
+    from ..llm.dotenv import load_dotenv
+
+    load_dotenv()
+    if args.verify_model and args.verify_model == args.model:
+        print("--verify-model must differ from --model; ignoring", file=sys.stderr)
+        args.verify_model = None
+    languages = (
+        [code.strip().lower() for code in args.languages.split(",") if code.strip()]
+        if args.languages else None
+    )
+    chunk_s = _groq_chunk_s(args.chunk_s, languages)
+    transcriber = GroqTranscriber(
+        language=args.language,
+        allowed_languages=languages if not args.language else None,
+        verify_model=args.verify_model,
+        chunk_s=chunk_s,
+        max_attempts=4,
+        compare_indic=args.compare_indic,
+    )
+    groq_cache = {
+        "engine": "groq",
+        "model": "whisper-large-v3",
+        "verify_model": args.verify_model,
+        "chunk_s": chunk_s,
+        "languages": languages,
+        "language": args.language,
+        "compare_indic": args.compare_indic,
+    }
+    return transcriber, groq_cache
+
+
+def _build_transcriber(args: argparse.Namespace):
+    """Return (transcriber or None, groq cache extras or None)."""
+    if args.engine == "indic":
+        return _build_indic_transcriber(args), None
+    if args.asr and args.engine == "groq":
+        return _build_groq_transcriber(args)
+    if args.asr:
         if args.verify_model:
             print("--verify-model only applies to --engine groq; ignoring", file=sys.stderr)
-        transcriber = FasterWhisperTranscriber(
-            args.model, language=args.language, device=args.device
+        return (
+            FasterWhisperTranscriber(args.model, language=args.language, device=args.device),
+            None,
         )
-    classifier = None
-    if args.audio_classes is not None:
-        from .audio_classes import default_head_path, classify_audio
+    return None, None
 
-        device = args.device
-        if device == "auto":
-            try:
-                import torch
-                device = "cuda" if torch.cuda.is_available() else "cpu"
-            except ImportError:
-                device = "cpu"
-        head_path = args.audio_classes or str(default_head_path())
-        print(f"labelling audio content with {head_path} ({device})...", file=sys.stderr)
-        classifier = lambda p: classify_audio(p, head_path=head_path, device=device)
-    visual_job = None
-    if args.visual_importance:
-        from .visual_importance import embed_video_to_sidecar
 
-        device = args.device
-        if device == "auto":
-            try:
-                import torch
-                device = "cuda" if torch.cuda.is_available() else "cpu"
-            except ImportError:
-                device = "cpu"
-        print(f"embedding visual clips with CLIP ({device})...", file=sys.stderr)
-        visual_job = lambda: embed_video_to_sidecar(args.video, device=device, cache=cache_mod, cache_params={"v":1})
+def _build_classifier(args: argparse.Namespace):
+    if args.audio_classes is None:
+        return None
+    from .audio_classes import classify_audio, default_head_path
 
-    cache_mod = None
-    if not args.no_cache:
-        from . import cache as cache_mod
-    asr_params = {"enabled": bool(transcriber)}
+    device = _resolve_device(args.device)
+    head_path = args.audio_classes or str(default_head_path())
+    print(f"labelling audio content with {head_path} ({device})...", file=sys.stderr)
+    return lambda p: classify_audio(p, head_path=head_path, device=device)
+
+
+def _make_visual_job(args: argparse.Namespace, cache_mod):
+    if not args.visual_importance:
+        return None
+    from .visual_importance import embed_video_to_sidecar
+
+    device = _resolve_device(args.device)
+    print(f"embedding visual clips with CLIP ({device})...", file=sys.stderr)
+    return lambda: embed_video_to_sidecar(
+        args.video, device=device, cache=cache_mod, cache_params={"v": 1}
+    )
+
+
+def _build_cache_params(
+    args: argparse.Namespace, transcriber, classifier, groq_extra: dict | None
+) -> dict:
+    asr_params: dict = {"enabled": bool(transcriber)}
     if transcriber is not None:
-        if args.asr and args.engine == "groq":
-            asr_params.update({"engine": "groq", "model": "whisper-large-v3", "verify_model": args.verify_model, "chunk_s": locals().get('chunk_s'), "languages": locals().get('languages'), "language": args.language, "compare_indic": args.compare_indic})
+        if groq_extra is not None:
+            asr_params.update(groq_extra)
         elif args.asr and args.engine == "indic":
-            asr_params.update({"engine": "indic", "decoder": args.decoder, "language": args.language, "model": "indic-conformer-600m-multilingual"})
+            asr_params.update({
+                "engine": "indic", "decoder": args.decoder, "language": args.language,
+                "model": "indic-conformer-600m-multilingual",
+            })
         else:
-            asr_params.update({"engine": "local", "model": args.model, "language": args.language, "device": args.device, "lib": "faster-whisper"})
-    audio_params = {"enabled": bool(classifier), "head_path": str(args.audio_classes or ""), "device": args.device, "encoder": "MIT/ast-finetuned-audioset-10-10-0.4593"}
-    cache_params = {"asr": asr_params, "audio_classes": audio_params}
+            asr_params.update({
+                "engine": "local", "model": args.model, "language": args.language,
+                "device": args.device, "lib": "faster-whisper",
+            })
+    audio_params = {
+        "enabled": bool(classifier), "head_path": str(args.audio_classes or ""),
+        "device": args.device, "encoder": "MIT/ast-finetuned-audioset-10-10-0.4593",
+    }
+    return {"asr": asr_params, "audio_classes": audio_params}
+
+
+def _run_build_index(
+    args: argparse.Namespace, transcriber, classifier, cache_mod, cache_params: dict, visual_job
+):
     if transcriber is not None:
         print("working... (transcription of long videos takes minutes on CPU)", file=sys.stderr)
     # run visual sidecar in parallel with the main index stages when jobs>1
     from concurrent.futures import ThreadPoolExecutor
+
     with ThreadPoolExecutor(max_workers=max(1, int(args.jobs))) as ex:
         vis_f = ex.submit(visual_job) if visual_job and int(args.jobs) > 1 else None
         index = build_index(
             args.source_id, args.video, transcriber, use_vad=args.vad,
-            audio_classifier=classifier, cache=cache_mod, cache_params=cache_params, jobs=args.jobs,
+            audio_classifier=classifier, cache=cache_mod, cache_params=cache_params,
+            jobs=args.jobs,
         )
         if visual_job and vis_f is None:
             visual_job()
         elif vis_f is not None:
             vis_f.result()
-    if supplied is not None:
-        from .align_text import align_transcript
+    return index
 
-        index.words, matched = align_transcript(index.words, supplied)
-        pct = 100.0 * matched / len(supplied)
+
+def _apply_supplied_transcript(index, supplied: list[str] | None) -> None:
+    if supplied is None:
+        return
+    from .align_text import align_transcript
+
+    index.words, matched = align_transcript(index.words, supplied)
+    pct = 100.0 * matched / len(supplied)
+    print(
+        f"transcript: {matched}/{len(supplied)} words matched ASR ({pct:.0f}%)",
+        file=sys.stderr,
+    )
+    if pct < 40.0:
         print(
-            f"transcript: {matched}/{len(supplied)} words matched ASR ({pct:.0f}%)",
+            "WARNING: transcript may not match the audio; check the file and --language",
             file=sys.stderr,
         )
-        if pct < 40.0:
-            print(
-                "WARNING: transcript may not match the audio; check the file and --language",
-                file=sys.stderr,
-            )
+
+
+def _warn_transcript_gap(index) -> None:
     from .pipeline import transcript_gap
 
     gap = transcript_gap(index)
@@ -265,56 +331,73 @@ def _run(args: argparse.Namespace) -> int:
             "or a smaller --chunk-s.",
             file=sys.stderr,
         )
-    if args.faces:
-        from .faces import analyze_faces
 
-        print(f"looking for faces with {args.face_detector}...", file=sys.stderr)
-        face_params = {"v":1,"detector":args.face_detector,"model_path":args.face_model,"min_confidence":args.face_confidence,"fps":args.face_fps,"max_gap_s":args.face_gap_s}
-        analysis = None
+
+def _add_faces(args: argparse.Namespace, index, cache_mod) -> None:
+    if not args.faces:
+        return
+    from .faces import analyze_faces
+
+    print(f"looking for faces with {args.face_detector}...", file=sys.stderr)
+    face_params = {
+        "v": 1, "detector": args.face_detector, "model_path": args.face_model,
+        "min_confidence": args.face_confidence, "fps": args.face_fps,
+        "max_gap_s": args.face_gap_s,
+    }
+    analysis = None
+    if cache_mod is not None:
+        h = cache_mod.file_sha256(args.video)
+        fk = cache_mod.make_key(media_hash=h, stage="faces", params=face_params)
+        cached = cache_mod.get(cache_mod.cache_root(), fk)
+        if cached is not None:
+            from .faces import FaceAnalysis
+
+            analysis = FaceAnalysis(**cached)
+    if analysis is None:
+        analysis = analyze_faces(
+            args.video,
+            detector=args.face_detector,
+            model_path=args.face_model,
+            min_confidence=args.face_confidence,
+            fps=args.face_fps,
+            max_gap_s=args.face_gap_s,
+        )
         if cache_mod is not None:
             h = cache_mod.file_sha256(args.video)
             fk = cache_mod.make_key(media_hash=h, stage="faces", params=face_params)
-            cached = cache_mod.get(cache_mod.cache_root(), fk)
-            if cached is not None:
-                from .faces import FaceAnalysis
-                analysis = FaceAnalysis(**cached)
-        if analysis is None:
-            analysis = analyze_faces(
-                args.video,
-                detector=args.face_detector,
-                model_path=args.face_model,
-                min_confidence=args.face_confidence,
-                fps=args.face_fps,
-                max_gap_s=args.face_gap_s,
-            )
-            if cache_mod is not None:
-                h = cache_mod.file_sha256(args.video)
-                fk = cache_mod.make_key(media_hash=h, stage="faces", params=face_params)
-                cache_mod.put(cache_mod.cache_root(), fk, analysis.model_dump())
-        index.faces = analysis.faces
-        index.face_tracks = analysis.face_tracks
-        print(
-            f"faces found in {len(index.faces)} of {analysis.sampled_frames} sampled frames, "
-            f"{len(index.face_tracks)} tracks",
-            file=sys.stderr,
-        )
-    if args.highlights:
-        from ..llm import ConfigError, client_from_env
-        from ..llm.dotenv import load_dotenv
-        from .highlights import build_highlights, report
+            cache_mod.put(cache_mod.cache_root(), fk, analysis.model_dump())
+    index.faces = analysis.faces
+    index.face_tracks = analysis.face_tracks
+    print(
+        f"faces found in {len(index.faces)} of {analysis.sampled_frames} sampled frames, "
+        f"{len(index.face_tracks)} tracks",
+        file=sys.stderr,
+    )
 
-        if not index.words:
-            print("--highlights needs a transcript: add --asr", file=sys.stderr)
-        else:
-            load_dotenv()
-            try:
-                client = client_from_env()
-            except ConfigError as exc:
-                print(f"no LLM configured ({exc}); highlights will use speech density", file=sys.stderr)
-                client = None
-            print("scoring highlights...", file=sys.stderr)
-            index, by_llm, total = build_highlights(index, client)
-            print(report(index, by_llm, total), file=sys.stderr)
+
+def _add_highlights(args: argparse.Namespace, index):
+    if not args.highlights:
+        return index
+    from ..llm import ConfigError, client_from_env
+    from ..llm.dotenv import load_dotenv
+    from .highlights import build_highlights, report
+
+    if not index.words:
+        print("--highlights needs a transcript: add --asr", file=sys.stderr)
+        return index
+    load_dotenv()
+    try:
+        client = client_from_env()
+    except ConfigError as exc:
+        print(f"no LLM configured ({exc}); highlights will use speech density", file=sys.stderr)
+        client = None
+    print("scoring highlights...", file=sys.stderr)
+    index, by_llm, total = build_highlights(index, client)
+    print(report(index, by_llm, total), file=sys.stderr)
+    return index
+
+
+def _write_output(args: argparse.Namespace, index) -> None:
     text = index.model_dump_json(indent=2)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
@@ -326,6 +409,28 @@ def _run(args: argparse.Namespace) -> int:
             f"{len(getattr(index, 'audio_classes', []))} audio classes",
             file=sys.stderr,
         )
+
+
+def _run(args: argparse.Namespace) -> int:
+    try:
+        supplied = _parse_transcript_arg(args)
+        transcriber, groq_extra = _build_transcriber(args)
+    except _CliExit as exit_err:
+        return exit_err.code
+    classifier = _build_classifier(args)
+    cache_mod = None
+    if not args.no_cache:
+        from . import cache as cache_mod
+    visual_job = _make_visual_job(args, cache_mod)
+    cache_params = _build_cache_params(args, transcriber, classifier, groq_extra)
+    index = _run_build_index(
+        args, transcriber, classifier, cache_mod, cache_params, visual_job
+    )
+    _apply_supplied_transcript(index, supplied)
+    _warn_transcript_gap(index)
+    _add_faces(args, index, cache_mod)
+    index = _add_highlights(args, index)
+    _write_output(args, index)
     return 0
 
 

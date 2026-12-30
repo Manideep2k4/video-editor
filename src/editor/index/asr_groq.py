@@ -521,11 +521,6 @@ class GroqTranscriber:
             wait = 2.0**attempt
         return min(max(wait, 0.0), MAX_WAIT_S)
 
-    def _request(
-        self, data: bytes, language: str | None = None, model: str | None = None
-    ) -> list[Word]:
-        return self._request_payload(data, language, model)[1]
-
     def _request_payload(
         self, data: bytes, language: str | None = None, model: str | None = None
     ) -> tuple[dict, list[Word]]:

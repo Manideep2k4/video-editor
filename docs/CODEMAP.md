@@ -31,10 +31,10 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `index/face_detect/detectors.py` | Haar default detector and optional MediaPipe Tasks/legacy detectors. |
 | `index/face_detect/frames.py` | Samples RGB frames from a video with ffmpeg, without temp files. |
 | `index/face_detect/tracking.py` | Groups nearby detections into `FaceTrack`s with nearest-neighbour matching. |
-| `index/faces.py` | `analyze_faces` (samples, detects, tracks) and old `detect_faces` wrapper. |
+| `index/faces.py` | `analyze_faces` (samples, detects, tracks). |
 | `index/highlights.py` | Splits the transcript, LLM-scores segments, picks a reel window; also a CLI. |
 | `index/pipeline.py` | `build_index`: probe, optional ASR, silences, word timing cleanup, fillers, transcript gap. |
-| `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`, `lang`), silences, fillers, shots, faces, tracks, highlights. |
+| `index/schema.py` | `MediaIndex` JSON shape: words (optional `agree`, `lang`), silences, fillers, faces, tracks, highlights. |
 | `index/silence.py` | Parses ffmpeg `silencedetect` output into `Span`s. |
 | `index/vad.py` | Silero VAD speech spans → silence spans. |
 | `llm/__init__.py` | Exports chat client, errors and provider/env config. |
@@ -52,8 +52,6 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `tools/__init__.py` | Imports `builtin` to register tools; exports the registry API. |
 | `tools/builtin.py` | Built-in tools: word-safe silence cuts, remove fillers, clip/language-boundary and anti-flash captions, aspect, reel, summarize. |
 | `tools/registry.py` | Tool registry, typed params, `run_tool` and `tool_schemas`. |
-| `worker/__init__.py` | Empty marker for the stub worker package. |
-| `worker/tasks.py` | Celery task stubs; not wired to the API and not tested (ask before removing). |
 
 ## `evals/`, `tests/` and repository files
 
@@ -103,8 +101,8 @@ Map of the repository as of the Phase 0 baseline. One line per file. To regenera
 | `.env.example` | Template for environment variables; real `.env` is gitignored. |
 | `.gitignore` | Ignores `.env`, media and generated reports. |
 | `.github/workflows/ci.yml` | CI workflow for tests. |
-| `Dockerfile` | Container image for the API (stub infra; ask before removing). |
-| `docker-compose.yml` | API/worker services (stub infra; ask before removing). |
+| `Dockerfile` | Container image for the API. |
+| `docker-compose.yml` | Docker Compose service for the API. |
 | `andol.index.json`, `clip.index.json`, `main.index.json`, `talk.index.json` | Committed sample `MediaIndex` JSONs used for demos/tests. |
 | `reel.srt` | Committed sample captions output. |
 | `.venv-ci/` | Checked-in virtualenv snapshot (third-party code, not application code; leave alone). |
@@ -128,7 +126,6 @@ editor.preview ► editor.edl, editor.render
 editor.tools ► editor.edl, editor.index
 editor.render ► editor.edl
 editor.index ► editor.llm
-editor.worker ► editor.index          (stub only)
 ```
 
 Important chains:
@@ -158,7 +155,6 @@ python -m evals.run
   - `tools.builtin → index.highlights` for `best_windows`; `suggest_reel` would need a pure helper if index is ever split out.
   - `preview → render` reuses `build_command` and `program_cues`; changing render kwargs affects the proxy.
   - `agent → preview → render` is the only path from planning to ffmpeg; verify stays pure by accepting `PreviewResult` data.
-  - `worker → index` is the only edge from the untested stub package.
   - `api → agent` is one-way; the agent never imports the API.
 
 Baseline used to create this map: `pytest -q` → 163 passed, 1 warning; `python -m evals.run --synthetic --compare evals/baseline.json` → both cases PASS, no regressions. Current check → 229 passed, 1 warning; evals still PASS with no regressions.

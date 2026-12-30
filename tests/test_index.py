@@ -60,3 +60,28 @@ def test_groq_default_chunk_length(monkeypatch, tmp_path, argv, expected):
     )
     assert cli.main(argv + ["-o", str(tmp_path / "out.json")]) == 0
     assert seen["chunk_s"] == expected
+
+
+def test_old_index_json_with_spk_and_shots_still_loads():
+    import json
+
+    from editor.index.schema import MediaIndex, Word
+
+    payload = {
+        "source_id": "old1",
+        "duration_s": 12.0,
+        "words": [{"s": 0.0, "e": 0.5, "w": "hello", "spk": 1, "agree": True}],
+        "shots": [{"s": 0.0, "e": 3.0, "id": 7, "caption": "old shot"}],
+        "silences": [{"s": 3.0, "e": 4.0}],
+    }
+    raw = json.dumps(payload)
+    idx = MediaIndex.model_validate_json(raw)
+    assert idx.source_id == "old1"
+    assert [(w.w, w.agree) for w in idx.words] == [("hello", True)]
+    assert not hasattr(idx.words[0], "spk")
+    assert not hasattr(idx, "shots")
+    assert "shots" not in idx.model_dump()
+    assert "spk" not in idx.model_dump()["words"][0]
+
+    w = Word.model_validate({"s": 1.0, "e": 2.0, "w": "హలో", "spk": 0})
+    assert w.w == "హలో" and "spk" not in w.model_dump()
