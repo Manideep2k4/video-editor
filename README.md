@@ -1,137 +1,240 @@
 # editor
 
-Describe an edit; the agent produces a validated JSON timeline (EDL); ffmpeg renders it once. The model chooses typed tools and never writes commands.
+Describe a video edit in plain language; an agent plans typed tool calls into a validated JSON timeline (EDL) that ffmpeg renders once.
+
+research prototype, runs locally
+
+## Demo
+
+<!-- demo link: add after the static Space is live -->
+
+- `site/` holds the **static showcase page** (`site/index.html`, configured as a static Space with `sdk: static` in its README). A hosted link will be added above once it is live.
+- `space/` holds the interactive **Gradio app** (approval checklist, uploads, rendering). Run it locally with `python space/app.py` (needs `pip install "gradio>=4.44.0"`) and open `http://127.0.0.1:7860` — transcribing and planning in the UI `(needs a Groq key)`. Setup, limits and local verification are in [docs/INSTALL.md](docs/INSTALL.md#gradio-app-and-http-api).
+
+## What it does
+
+- **Plain-language instruction edit**: type an instruction such as `"cut the pauses, remove fillers and make it 9:16"`; an LLM planner (when configured) or the built-in offline keyword planner turns it into tool calls you can inspect, and you can render or just print the plan.
+- **Approval checklist with seconds saved per step**: the Gradio app lists each planned step as a tick-box with estimated seconds saved (for example `label (-2.5 s)`), flags steps that would cut too much (`flagged: would cut too much`), shows total estimated seconds saved, and renders only the steps you leave ticked.
+- **Pause + filler removal**: cuts silent gaps (ffmpeg loudness detection by default, optional Silero VAD intersection with `--vad`), keeps `0.15 s` padding around cuts and shrinks cuts around transcript words. Filler removal handles `hesitation` words by default (`level: "all"` also removes discourse `marker` words like `basically`) and covers **Telugu, Hindi and English** starter lists (plus romanized Hindi/Telugu), with ASR options for `en`/`hi`/`te` and Telugu/Hindi-specific IndicConformer support.
+- **Word-timed captions**: uses ASR word timings (or aligns exact words from `--transcript FILE`), groups cues to ≤6 words and ≤32 visible characters (24 for `9:16`) wrapped to ≤2 SRT lines ending at clip boundaries, and writes them next to the output as `.srt` plus burned-in subtitles by default (`--no-burn-captions` for `.srt` only).
+- **9:16 face-aware reframe**: `set_aspect` supports `16:9`, `9:16` and `1:1`, positioning the crop around the tracked speaker face (offline OpenCV Haar cascade by default, optional MediaPipe with a local `.tflite` file) and falling back to a centered crop when no face is found; crops never upscale.
+- **Colour grades + denoise**: six named looks (`warm`, `cool`, `cinematic`, `vintage`, `bw`, `vivid`) and optional render-time FFT denoise (`off` by default in the EDL; tool default `medium`, levels `light`/`medium`/`strong` with an 80 Hz highpass), applied once at final render.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph P1["Phase 1 - build media index"]
+    direction TB
+    V["video file"] --> PR["probe (ffprobe / ffmpeg)"]
+    V --> SL["silences (loudness / Silero VAD)"]
+    V --> ASR["ASR engines: local faster-whisper / Groq Whisper / IndicConformer"]
+    ASR --> FL["fillers (per-language starter lists)"]
+    V --> FA["faces (Haar / MediaPipe, optional)"]
+    V --> AC["audio classes: speech / music / noise (optional)"]
+    V --> HL["highlights (transcript / CLIP scores, optional)"]
+    PR --> IDX["index.json (MediaIndex)"]
+    SL --> IDX
+    ASR --> IDX
+    FL --> IDX
+    FA --> IDX
+    AC --> IDX
+    HL --> IDX
+  end
+  subgraph P2["Phase 2 - plan, edit, verify, render"]
+    direction TB
+    IN["plain-language instruction"] --> PL["planner (LLM or keyword rules)"]
+    IDX --> PL
+    PL --> TL["typed tools (Pydantic schemas)"]
+    TL --> PT["validated patches (apply_patch)"]
+    PT --> EDL["EDL timeline JSON"]
+    EDL --> VR["verify + at most one repair (checks + proxy preview)"]
+    VR --> REN["single ffmpeg -filter_complex render"]
+    REN --> OUT["reel.mp4 (+ reel.srt when captions exist)"]
+  end
+```
+
+Five design principles:
+
+1. **EDL is the single source of truth**: `index.json` describes the source media and `Edl` JSON describes the edit; `set_output`, `delete_range`, `add_captions`, `set_clip_crops`, `set_grade` and `set_denoise` patch ops express changes to that EDL.
+2. **The LLM only plans**: the model chooses tool names and arguments; it never edits the EDL JSON directly, never touches video files, and never writes shell or ffmpeg commands.
+3. **Typed, validated tools**: each tool has a Pydantic parameter model and returns a `Patch`; `apply_patch` applies it to a copy of the EDL and runs the EDL validator (unknown grades, bad ranges, invalid durations, etc. are rejected or skipped with notes, not silently applied).
+4. **Non-destructive until one render**: source media and `index.json` are never modified; intermediate stages produce EDL patches and small proxy previews, and only the final step encodes the chosen output in one `ffmpeg -filter_complex` command.
+5. **Guards against silent damage**: an over-removal guard skips cuts removing >50% of a non-trim request unless `--allow-large-cut` is passed; `cut_silence` avoids cutting through words and never cuts ranges labelled `music` when `--audio-classes` is on; verification checks the result (and an optional proxy render for freezes/black frames) with at most one repair pass that never overwrites a good first result with a broken one.
 
 ## Quick start
 
+Prerequisites: **Python 3.10+** (`requires-python = ">=3.10"`) and **ffmpeg + `ffprobe` on `PATH`** (`ffmpeg -version` / `ffprobe -version`). Clone this repo and run all commands below from the repo root.
+
+Create and activate a virtual environment, then install `.[dev]`:
+
+Windows PowerShell:
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+Linux / macOS:
 ```bash
-pip install -e ".[dev,asr,vision]"          # ffmpeg must be on PATH
-cp .env.example .env                        # optional; .env is git-ignored
-python -m editor.index clip.mp4 --source-id main --asr --engine groq --vad --faces -o clip.index.json
-python -m editor.agent "cut the dead air, add captions and make it a reel" \
-  --index clip.index.json --video clip.mp4 --render reel.mp4
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
 
-`.env` is optional; without it the free offline keyword planner is used:
+`pip install` downloads packages unless you have a local wheel cache (offline wheel-folder install and extras such as `[asr]` and `[vision]` are in [docs/INSTALL.md](docs/INSTALL.md#prerequisites-and-extras)). Once installed, the smoke test below runs **offline with no API key, no ASR and no model download** (tested on synthetic ffmpeg input):
 
+1. Generate a 10 s 1280×720 test clip with a quiet gap between 2 s and 4 s:
+
+```bash
+ffmpeg -y -v error -f lavfi -i testsrc2=size=1280x720:rate=25:duration=10 -f lavfi -i "sine=frequency=440:duration=10,volume=0:enable='between(t,2,4)'" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -t 10 demo.mp4
 ```
-EDITOR_LLM_PROVIDER=groq
-GROQ_API_KEY=...
-EDITOR_LLM_MODEL=openai/gpt-oss-120b
+
+2. Index it (loudness-based silence detection; writes `demo.index.json`):
+
+```bash
+python -m editor.index demo.mp4 --source-id v1 -o demo.index.json
 ```
 
-Output is `reel.mp4` plus `reel.srt`. Add `--no-burn-captions` for the `.srt` only, `--no-verify-preview` to skip the cheap proxy check, or `--clean-captions` for opt-in spelling cleanup (not for measuring accuracy). Audio-only input is rejected with a clear message.
+Expected stderr (verified verbatim): `saved demo.index.json: 0 words, 1 silences, 0 audio classes, fillers: 0 hesitations, 0 markers`
 
-On an edit that did not ask for a much shorter result, a cut removing over half the video is skipped with a warning unless you pass `--allow-large-cut`. If a caption request finds no speech, the agent warns (`no speech found; captions not added`) and still exits 0. Captions are grouped to at most 6 words and 32 visible characters (24 for 9:16) and wrapped to at most 2 SRT lines.
+3. Edit and render with the offline keyword planner (no `.env` needed; `.env` is optional and git-ignored):
 
-Captions end at clip boundaries, so a cut never repeats the same cue text on both sides. Silence cuts shrink around transcript words instead of cutting through speech. Groq ASR accepts `--languages te,hi,en` (a detected Indic language retries only in Indic) and `--verify-model whisper-large-v3-turbo`; agreement is scored only on chunks where both models returned the same language and is not an accuracy measure. `--transcript FILE` supplies the correct words when ASR gets them wrong.
+```bash
+python -m editor.agent "cut the pauses and make it 9:16" --index demo.index.json --video demo.mp4 --render reel.mp4 --quality fast
+```
+
+Expected stdout (verified verbatim; preview checks also run):
+
+```text
+planner:       rules
+step:          cut_silence {} -> applied (cut 1 silent gaps of 0.6s or more)
+step:          set_aspect {"aspect": "9:16"} -> applied (output set to 9:16 (no face data, centered crop))
+index fillers: 0 hesitations, 0 markers
+timeline:      10.0s -> 8.3s, 2 clips, 0 captions, aspect 9:16
+rendering...
+rendered:      reel.mp4
+```
+
+Expected outputs from this exact run (checked with `ffprobe`): `demo.index.json` (10.0 s source index, silence `[2.02, 4.02]` s) and `reel.mp4` (`h264`, **404×718** — 9:16 crop of 720p without upscaling, **8.333 s** duration). No `.srt` is produced here because 0 captions were added; when an edit has captions, `<name>.srt` is written alongside `<name>.mp4` (and with `--no-burn-captions` you get the `.srt` without burning into the picture).
+
+On your own talking-head clip with local speech transcription (`--help` verified; also run offline here on synthetic video with an already-cached `small` model plus `--vad` and `--faces`, exit 0): run `pip install -e ".[asr,vision]"` first (without `[asr]`, `--asr` fails with `faster-whisper is not installed`), and note **the first run downloads model weights** unless already cached — `(needs the [asr] extra; first run downloads model weights)`:
+
+```bash
+python -m editor.index clip.mp4 --source-id main --asr --model small --language en --vad --faces -o clip.index.json
+python -m editor.agent "cut the dead air, remove fillers, add captions and make it a reel" --index clip.index.json --video clip.mp4 --render reel.mp4
+```
 
 ## ASR engines
 
-- `local` (`--asr`, default): faster-whisper on this machine (`--model`, `--language`).
-- `groq` (`--asr --engine groq`): hosted Whisper on Groq (needs `GROQ_API_KEY` or `EDITOR_LLM_API_KEY`).
-- `indic` (`--asr --engine indic`): local AI4Bharat IndicConformer (`ai4bharat/indic-conformer-600m-multilingual`), which beat Whisper on Telugu and Hindi in our FLEURS benchmark. It runs in a **separate `.venv-indic`** via a small subprocess worker so its torch/onnxruntime stack never mixes with the main venv. Needs `ffmpeg` on PATH and Silero VAD (`pip install -e ".[asr]"`) in the main venv.
+All three engines plug into Phase 1 and write words (and fillers derived from them) into `index.json`. Use `--transcript FILE` (UTF-8 `.txt` or `.srt`) to align known-correct words onto ASR timings when recognition is wrong.
 
-Create `.venv-indic` (Python 3.10; `.venv*/` is already in `.gitignore` — **never commit `.venv-indic`**). Exact pins from the benchmark setup:
+| Engine (`--engine`) | Languages | Setup and cost | Command to run | When to use |
+| --- | --- | --- | --- | --- |
+| `local` (default `--asr`) — faster-whisper | Multilingual (`--language en` etc.; `--model` default `large-v3-turbo`) | Local machine (`pip install -e ".[asr]"`), free; weights download on first run and are cached. CPU int8 fallback if CUDA libs are missing | `python -m editor.index clip.mp4 --asr --model small --language en -o clip.index.json` — `(needs the [asr] extra; first run downloads model weights)` | Offline/private transcription once weights are cached, English or general multilingual ASR, keeping `um`/`uh` via faster-whisper's filler-preserving prompt |
+| `groq` (`--asr --engine groq`) — Groq Whisper | `whisper-large-v3` on Groq (`--language` forced, or `--languages te,hi,en` per-chunk allowlist) | Hosted API, needs `GROQ_API_KEY` (or `EDITOR_LLM_API_KEY`) in `.env`. No local model download | `python -m editor.index clip.mp4 --asr --engine groq --languages te,hi,en -o clip.index.json` — `(needs a Groq key)` | Fast setup without local model weights, short clips that mix allowed languages in chunks, and the Gradio Space |
+| `indic` (`--asr --engine indic`) — IndicConformer (`ai4bharat/indic-conformer-600m-multilingual`) | **Telugu (`te`) and Hindi (`hi`) only**; one fixed `--language` per file | Local separate Python 3.10 `.venv-indic` ([setup in docs/INSTALL.md](docs/INSTALL.md#indicconformer-setup)), gated HF model (accept terms + `huggingface-cli login` once, weights cached on first use), plus `[asr]` in main venv for Silero VAD | `python -m editor.index talk.mp4 --asr --engine indic --language te --decoder ctc -o talk.index.json` — `(needs the .venv-indic setup)` | Best measured Telugu/Hindi WER in our FLEURS comparison (below) when you can run a separate Python 3.10 env and do not need per-word timing precision or punctuation |
 
-```bash
-python -m venv .venv-indic   # use Python 3.10 (3.10.7 in the benchmark setup)
-# CUDA 12.1 GPU build (Windows/Linux); CPU-only machines: torch==2.5.1 torchaudio==2.5.1 from PyPI and onnxruntime==1.20.0
-.venv-indic/Scripts/python -m pip install --index-url https://download.pytorch.org/whl/cu121 torch==2.5.1+cu121 torchaudio==2.5.1+cu121
-.venv-indic/Scripts/python -m pip install transformers==4.46.3 onnxruntime-gpu==1.20.0 numpy==1.26.4 soundfile==0.14.0 onnx==1.20.1 huggingface-hub==0.26.5
-# Linux path to python: .venv-indic/bin/python
+Verification notes for this table: `--help` was verified for all engines. `local` was run offline end-to-end using an already-cached `small` model (`HF_HUB_OFFLINE=1`, external sockets blocked, exit 0); default `large-v3-turbo` weights were not downloaded. `groq` was run offline only up to its missing-key guard (exit 2, `error: Groq transcription needs GROQ_API_KEY: put it in .env`), so live hosted transcription is unverified here `(needs a Groq key)`. `indic` was verified for `--help`, language validation (`--language fr` → exit 2) and missing-interpreter errors; full Indic inference is `(needs the .venv-indic setup)`.
+
+`.env` and keys: copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell or `cp .env.example .env` in bash — skip if `.env` already exists) and set `GROQ_API_KEY` there or in your shell environment. **`.env` is git-ignored — never commit `.env` or keys**, and never put real keys in `.env.example`. Set `EDITOR_SKIP_DOTENV=1` to ignore `.env` (used for every offline check here).
+
+LLM planner vs keyword planner: with no `EDITOR_LLM_PROVIDER` set, `python -m editor.agent` uses the free offline `rules` keyword planner (keyword rules listed in [docs/INSTALL.md](docs/INSTALL.md#agent-cli-flags)). Setting `EDITOR_LLM_PROVIDER=groq` with `GROQ_API_KEY` (or `EDITOR_LLM_API_KEY`) in `.env` enables `LLMPlanner` for the Groq preset with `RuleBasedPlanner` fallback — `(needs a Groq key)` (live LLM planning not run offline). `EDITOR_LLM_MODEL` and `EDITOR_LLM_BASE_URL` override model/endpoint; other presets and provider details are in `.env.example`, `src/editor/llm/providers.py` and [docs/LLM_PLANNER.md](docs/LLM_PLANNER.md) (those files name additional providers).
+
+## Measured results
+
+Each figure below is taken from repository files/results as noted, with its measurement caveat:
+
+- **Audio–music guard** ([research/audio_classifier/](research/audio_classifier/)): on 135 seeded 3 s test windows, the trained AST+sklearn head scored macro F1 **0.976** (music F1 0.990) and deleted **0.134 s** of music vs zero-shot AudioSet macro F1 **0.955** (music F1 0.960) and **5.063 s** music deleted (+0.021 macro F1, ~38× less music deleted than zero-shot). *Caveat:* measured by `research/audio_classifier/eval_clips.py` on 8 synthetic 320×240 black-video clips mixing 5–15 s LibriSpeech speech, local music files, noise and short silence gaps (`silence` folded into `noise`), not field recordings; a loudness `silence_rule` deleted only 0.003 s music because it cuts silence rather than music (macro F1 0.175, speech F1 0.526). Needs `[audio]` and an uncommitted `head.joblib` (`--audio-classes` warns and skips without it).
+- **Smoothed CLIP highlight scorer** ([research/highlight_model/](research/highlight_model/)): on QVHighlights test with the official `standalone_eval` (no test tuning), k=3 temporal smoothing gave mAP **39.42** / Hit@1 **65.56** vs k=1 (no smoothing) mAP **36.68** / Hit@1 **61.28** (val: k=1 37.01/63.03, k=3 39.90/67.03). *Caveat:* QVHighlights is vlogs/news-style video at 2 s clip granularity; this pipeline samples one mid-clip ffmpeg frame per 2 s (224×224 center crop) instead of the dataset's precomputed 0.5 fps features, and it has **not** been validated on talking-head or podcast reels.
+- **ASR comparison — Telugu and Hindi on FLEURS** ([research/asr_benchmark/](research/asr_benchmark/)): **note `research/asr_benchmark/README.md` has no Results section committed** (its `results/` folder is git-ignored), so these paired numbers come from the local results file `research/asr_benchmark/results/indic_raw.md` on disk (identical clip IDs, raw FLEURS reference `raw_transcription`, IndicConformer vs Groq `whisper-large-v3` forced language): Telugu (`te`, n=49) WER **24.16%** (CTC) / **24.04%** (RNNT) vs **71.66%** (CER 7.80% / 7.86% vs 34.60%); Hindi (`hi`, n=47) WER **12.20%** (CTC) / **11.69%** (RNNT) vs **27.75%** (CER 4.23% / 4.41% vs 10.04%). *Caveat:* read-speech benchmark only; these tables are local uncommitted files (not reproducible from a fresh clone without re-running the benchmark); Whisper speed was not recorded (`-` in `sec per audio minute`, so only Indic speed — 1.07/3.21 s per audio minute for te CTC/RNNT — is timed there).
+- **Denoise measurement** (filter chains in [src/editor/render/ffmpeg.py](src/editor/render/ffmpeg.py), render tests in [tests/test_denoise.py](tests/test_denoise.py); there is no separate `research/` folder for denoise — the measurement is the synthetic lavfi benchmark recorded in this repo's README): on a 48 kHz synthetic signal (440 Hz sine gated 2 s on / 2 s off plus continuous pink noise, filter applied before AAC), silent-gap noise floor fell from **-39.35 dBFS** (`off`) to **-48.99** (`light`, **9.64 dB** reduction), **-54.73** (`medium`, **15.38 dB**) and **-63.13 dBFS** (`strong`, **23.78 dB**), while tone-segment RMS moved only -1.14 / -1.35 / -1.64 dB (`-33.01` → `-34.15` / `-34.36` / `-34.65` dBFS). *Caveat:* gated sine + pink noise only — **not** a measurement of real-speech quality or intelligibility; `strong` can sound watery/metallic and `highpass=f=80` removes rumble/bass below 80 Hz.
+
+## Limits and known issues
+
+- **Read-speech and synthetic benchmarks**: ASR numbers above are FLEURS read speech, audio-guard numbers are from synthetic speech/music/noise mixes on black video, and denoise numbers are from sine + pink noise. None of them is a field-recording quality guarantee.
+- **IndicConformer output has no punctuation restoration**: segment text comes back from the model without punctuation added, and it **often omits or normalises fillers** — so Telugu/Hindi filler detection (and `remove_fillers` cuts) only works well when ASR actually writes the filler with usable timings.
+- **Approximate word timing for the Indic engine**: IndicConformer emits segment text, so VAD speech spans (merged across gaps <0.3 s, split into equal pieces ≤20 s) have words timed proportionally to normalised token length with a 0.02 s floor — not measured word timestamps. Pass `--transcript FILE` to align exact words. Filler cuts on Indic indexes can therefore be imprecise.
+- **One language per file for Indic**: `--engine indic` requires `--language te` or `--language hi` and fails other languages with `"not benchmarked"` (exit 2); there is no per-chunk language switching in the Indic engine. (`groq` supports `--languages` chunk detection; local faster-whisper takes a fixed `--language` or auto-detects.)
+- **Low-resolution sources give low-resolution reels**: crops are computed from source dimensions and never upscaled — 1280×720 cropped to 9:16 outputs 404×718, not 1080×1920. Crops use the **median tracked face position per clip**, not a moving camera path, and default to a centered crop when no face is detected. Haar is the offline default; MediaPipe needs a local `.tflite` file.
+- **Filler lists are starter lists**: `src/editor/index/fillers.py` entries are marked `# starter list, needs native review` (English, Hindi, Telugu, romanized forms). They will miss slang/regional fillers and can still over- or under-trigger without native review. `--clean-captions` LLM proofreading is off by default and may introduce spelling changes.
+- **QVHighlights is non-commercial research data**: highlight-scorer evaluation and experiments on QVHighlights are for non-commercial research only; respect that restriction before reusing models or weights trained/tuned on it.
+- **Optional stages and environment gotchas**: `--audio-classes` needs a git-ignored `head.joblib` you must train or supply (`[audio]` extra); `--visual-importance` needs `torch`/`transformers` and CLIP weights (`.npz` sidecars are git-ignored). If deps, head files or weights are missing — or, as observed in this checkout's main venv, `huggingface-hub==2.8.0` conflicts with `transformers` wanting `<2.0` — both stages print one warning and skip (exit 0) rather than failing the index. `--audio-classes` and `--visual-importance` also only affect edits when their data is present (`suggest_reel` uses index highlights and the `.npz` sidecar when available). The HTTP API store is in memory (no database or job queue).
+
+## Project layout and tests
+
+Short map of the repository (see [CODEMAP.md](CODEMAP.md), generated and checked by `tools/codemap.py`, for every source file and the import graph — `docs/CODEMAP.md` is a separate Phase 0 baseline map):
+
+```text
+src/editor/     package: index/ (Phase 1), agent/ (Phase 2, verify), tools/, edl/, render/, llm/, preview/, api/ (FastAPI)
+space/          Gradio app (app.py, limits.py) and Space README
+site/           Static showcase page (index.html)
+research/       Offline benchmark/experiment code (3 folders below); data/models/results never committed
+tests/          Pytest suite (offline unit + real ffmpeg render tests)
+evals/          Synthetic eval runner (evals/run.py), manifest and baseline.json
+tools/          codemap.py (CODEMAP.md generator/checker) and break_test.py (offline break-point harness)
+docs/           INSTALL.md (setup/flags), architecture, planner, debugging, adding-things and licence docs
 ```
 
-The model repo is gated on Hugging Face: accept its terms once and run `huggingface-cli login` (cached HF login is used automatically; tokens are never read from `.env` by the worker). Model weights are downloaded to the normal HF cache on first use. If CUDA onnxruntime init fails, the worker falls back to CPU.
+Root config files: `pyproject.toml` (package metadata, extras, pytest/ruff config), `.env.example`, `.github/workflows/ci.yml` (CI runs on Python 3.12 with `apt` ffmpeg and `.[dev]`).
 
-Run it (run from the repo root so `./.venv-indic` is found, or set `EDITOR_INDIC_PYTHON` / pass `--indic-python`):
-
-```bash
-python -m editor.index talk.mp4 --source-id talk --asr --engine indic --language te --decoder ctc -o talk.index.json
-# --decoder rnnt selects the RNN-T head (default: ctc)
-# --indic-python .venv-indic/Scripts/python.exe  (or env EDITOR_INDIC_PYTHON)
-```
-
-Limits (stage A): **Telugu (`te`) and Hindi (`hi`) only** — other languages fail with "not benchmarked"; **one language per file** (`--language` is required and fixed for the whole file; no per-chunk language switching); **approximate word timings** (IndicConformer emits segment text, so VAD speech spans — merged across gaps < 0.3 s and split into equal pieces ≤ 20 s — have their words timed proportionally to normalised token length with a 0.02 s floor; supply `--transcript FILE` to align exact words onto these timings). Cache keys include `engine`, `decoder` and `language`.
-
-## Audio guard (`--audio-classes`, opt-in)
-
-Install `pip install -e ".[dev,audio]"` and place the trained head at `research/audio_classifier/models/head.joblib` (git-ignored), then run `python -m editor.index clip.mp4 --audio-classes ...`. It classifies 3 s windows (1.5 s hop) into `speech` / `music` / `noise` using MIT AST embeddings + the trained head, writes merged `audio_classes` segments `{start, end, label, conf}` to the index, and makes `cut_silence` skip any silence range overlapping a `music` segment (any confidence). Without the flag, indexing and `cut_silence` are unchanged; missing dependencies or head file print one warning and skip.
-
-Measured on the 135 seeded 3 s test windows (`research/audio_classifier/eval_clips.py`):
-
-| method | speech F1 | music F1 | noise F1 | macro F1 | music deleted s |
-|---|---|---|---|---|---|
-| silence_rule | 0.526 | 0.000 | 0.000 | 0.175 | 0.003 |
-| zero_shot_audioset | 0.957 | 0.960 | 0.949 | 0.955 | 5.063 |
-| trained_head (chosen) | 0.979 | 0.990 | 0.959 | 0.976 | 0.134 |
-
-The trained head beats zero-shot by 0.021 macro F1 (≥ 0.01 rule) and cuts 38× less music. See [research/audio_classifier/README.md](research/audio_classifier/README.md).
-
-## Visual importance (`--visual-importance`, opt-in)
-
-`python -m editor.index talk.mp4 --asr --visual-importance` samples one mid-clip frame per 2 s (224x224 center crop) and embeds it with CLIP ViT-B/32 (`openai/clip-vit-base-patch32`) into a sidecar `<video>.clip.npz` (`features` float16 `[T,512]`, `clip_s`, `model`). Embeddings are never written into the index JSON.
-
-`suggest_reel` loads the sidecar when present and fuses highlight scores with a query-conditioned CLIP cosine score by per-segment rank average (falls back to a generic "interesting moment" query). If `transformers`/`torch`/model weights are unavailable, indexing prints one warning and skips; `suggest_reel` behaves exactly as before when no sidecar exists. No new default dependency; use the existing ML env (torch/transformers) and `pip install -e ".[dev]"` for the rest.
-
-**QVHighlights test confirmation** (CLIP cosine, official `standalone_eval`, no tuning; `research/highlight_model/confirm_test.py`): k=1 (no smoothing) mAP 36.68 / Hit@1 61.28; k=3 smoothing mAP 39.42 / Hit@1 65.56. (Val reference: k=1 37.01/63.03, k=3 39.90/67.03; see `research/highlight_model/README.md`.) Limits: validated on QVHighlights vlogs/news-style clips with 2 s clip granularity; not validated on talking-head/podcast reels, and frame sampling here is one mid-clip ffmpeg frame (not the dataset's precomputed 0.5 fps feature stream).
-
-## Fillers (`remove_fillers`, `level`)
-
-`index/fillers.py` holds per-language starter lists (`# starter list, needs native review`) for English (`en`), Hindi (`hi`), Telugu (`te`) and romanized Hindi/Telugu forms. Every `Filler` in the index gets a `kind` (`"hesitation"` by default, so old index JSON still loads):
-
-- **`hesitation`** (removed by default): `um, uh, umm, uhh, erm, er, ah, hmm, hm, mm, mmm` plus repeated-letter elongations (`uuumm`, `aah`, `hmmm`), Hindi `उम, उम्म, अम्म, हम्म, हम्` (and elongations like `उम्म्म`), Telugu `ఉమ్, ఉమ్మ్, హమ్, హ్మ్` (and `ఉమ్మ్మ్`, `ఉఉమ్`). Matching normalises case/NFC/punctuation via `align_text.normalise_token`. Real common words (`आ`, `तो`, `हूं`) are never flagged.
-- **`marker`** (opt-in): `basically, actually, "you know"` (matched across two adjacent words too), Hindi `मतलब, matlab, यानी, बेसिकली, एक्चुअली`, Telugu `అంటే, ante`.
-
-`remove_fillers` takes `level: "hesitations" | "all"` (default `"hesitations"` removes only `kind="hesitation"`; `"all"` also removes `kind="marker"`). Keyword planner: `"remove fillers"` → `hesitations`; `"remove all filler words"` / `"remove matlab/basically"` → `all`. The index CLI (stderr summary line) and agent CLI report hesitation and marker counts separately, as does `remove_fillers`'s patch note.
-
-Limits: Telugu/Hindi filler detection only works when ASR actually writes the filler into the transcript with word timings. faster-whisper (`keep_fillers=True` prompt) and verbatim transcripts (`--transcript FILE`) help; **IndicConformer often omits or normalises fillers**, and its word timings are approximate (VAD-span interpolation), so filler cuts on Indic-engine indexes can be imprecise. The lists are a starter set and need native review.
-
-## Noise reduction (`denoise`, render-time only)
-
-`Output.denoise` (`"off"` default, also `"light"`, `"medium"`, `"strong"`) is applied **only at render time** on the final concatenated audio before AAC encode (source-time index/silence/filler detection and proxy analysis of raw files are unchanged). `SetDenoise` patch op and the `"denoise"` tool (`level: "light" | "medium" | "strong" | "off"`, default `"medium"`) set it; old EDL JSON without `denoise` loads as `"off"`. Keyword planner: `"denoise"`, `"remove noise"`, `"clean audio"`, `"reduce background noise"` → `medium`; adding `"strong"`/`"heavy"` → `strong`.
-
-Audio chain (keeps the native sample rate and channel layout; output stays AAC):
-
-| level | ffmpeg chain (after concat, before AAC) |
-|---|---|
-| `light` | `highpass=f=80,afftdn=nr=8:nf=-30` |
-| `medium` | `highpass=f=80,afftdn=nr=14:nf=-28` |
-| `strong` | `highpass=f=80,afftdn=nr=22:nf=-25` |
-
-Limits: denoise is **render-time only** (it does not change ASR, silence detection or filler detection). **`strong` can make speech sound watery / metallic** (FFT denoiser musical noise and consonant smearing); prefer `light`/`medium` for voice. `highpass=f=80` also trims low bass/rumble below 80 Hz.
-
-Measured on a **synthetic** lavfi signal only (440 Hz sine gated on for 2 s / off for 2 s plus continuous `anoisesrc` pink noise at 48 kHz; RMS via `astats` over interior windows `[2.3–3.9, 6.3–7.9, 10.3–11.9, 14.3–15.9]` s for silent gaps and `[0.3–1.9, 4.3–5.9, 8.3–9.9, 12.3–13.9]` s for tone segments, filter chain applied before AAC):
-
-| level | gap noise-floor RMS (amp) | gap noise-floor RMS (dBFS) | noise-floor reduction vs off | tone-segment RMS (dBFS) | tone-segment RMS change |
-|---|---|---|---|---|---|
-| `off` (baseline) | 0.010782 | -39.35 | 0.00 dB | -33.01 | 0.00 dB |
-| `light` | 0.003554 | -48.99 | 9.64 dB | -34.15 | -1.14 dB |
-| `medium` | 0.001835 | -54.73 | 15.38 dB | -34.36 | -1.35 dB |
-| `strong` | 0.000697 | -63.13 | 23.78 dB | -34.65 | -1.64 dB |
-
-These numbers are on gated sine + pink noise only; they are **not** a claim of real-speech denoising quality or speech intelligibility.
-
-## Checks
+Run tests and checks in your dev venv (same commands as CI — `.[dev]` needs no ASR/torch/vision extras):
 
 ```bash
-python -m pytest -q
-python -m evals.run --synthetic --compare evals/baseline.json
+ruff check .
+python tools/codemap.py --check
+pytest -q
 ```
 
-Evals are offline: generated ffmpeg fixtures, no network, no paid API, no VLM.
+Fresh-venv CI-style check from a clean environment (outside your normal venv, or in a fresh `.venv-ci/` — `.venv-ci/` is git-ignored):
 
-## Docs
+Windows PowerShell:
+```powershell
+python -m venv .venv-ci
+.\.venv-ci\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+ruff check .
+python tools/codemap.py --check
+pytest -q
+```
 
-- [CODEMAP.md](docs/CODEMAP.md) — every file and the import graph.
-- [ADDING_THINGS.md](docs/ADDING_THINGS.md) — recipes for new tools, index fields, detectors, providers, checks and evals.
-- [DEBUGGING.md](docs/DEBUGGING.md) — symptoms and fixes for common failures.
-- [ARCHITECTURE.md](docs/ARCHITECTURE.md), [LLM_PLANNER.md](docs/LLM_PLANNER.md), [DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md).
+Linux / macOS use the same commands after `source .venv-ci/bin/activate` instead of `Activate.ps1` (`python3 -m venv .venv-ci` to create).
 
-## Limits
+Measured here on this branch (`EDITOR_SKIP_DOTENV=1`, `HF_HUB_OFFLINE=1`, external sockets/DNS blocked via `sitecustomize` while loopback `127.0.0.1` was allowed for local HTTP tests, pip `--no-index` from a local wheel cache):
+- Main project venv (Python 3.10.7, extra packages installed): **477 passed** (`python -m pytest -q`), `ruff check .` and `python tools/codemap.py --check` both pass.
+- Brand-new Python 3.13 venv outside the repo with only `pip install -e ".[dev]"` (installed from local wheel cache with `--no-index`, zero network): **475 passed, 2 skipped** (`pytest -q -rs`; the 2 skips are `tests/test_cli_friendly_errors.py` and `tests/test_vad.py` because `faster_whisper` from `[asr]` is not installed), and `ruff check .` and `python tools/codemap.py --check` pass.
 
-Free/local providers only. Haar is the default face detector; MediaPipe needs a local `.tflite` and no runtime download. Crops use a median tracked position per clip, not a moving path. The API store is in memory; there is no database, UI or job queue yet.
+Other offline checks (`--help` verified; full notes in [docs/INSTALL.md](docs/INSTALL.md#extra-offline-checks)):
+- `python -m evals.run --synthetic` — verified exit 0, both `gaps` and `moving` synthetic cases print `PASS`; writes git-ignored `evals/report.json`. Adding `--compare evals/baseline.json` currently **exits 1** on this checkout (`gaps.caption_coverage: 1.0 -> 0.9774 REGRESSION`), so do not treat that comparison flag as green right now.
+- `python tools/break_test.py` — synthetic-only CLI/library break-point harness writing git-ignored `results/break_report.md` (no network, never reads `.env`).
 
-Indexing caches stage outputs under `.cache/editor/` (git-ignored), keyed by file hash + stage params/model; use `--no-cache` to bypass. `--jobs N` (default 2) runs independent stages concurrently. Audio-class and CLIP stages use CUDA fp16 when available; faster-whisper falls back to CPU int8 when CUDA libs are missing (prints one warning). Optional extra `pip install -e ".[gpu]"` installs `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` for CTranslate2 CUDA.
+## Research folders
 
-Times are seconds in source time; ranges are half-open `[start, end)`.
+`research/` contains three offline experiment/benchmark folders (33 tracked files total — scripts and READMEs only, verified via `git ls-files research`):
+
+- `research/asr_benchmark/` — FLEURS Telugu/Hindi/English benchmark scripts for Groq Whisper (`auto`/`allowlist`/`forced` conditions) and IndicConformer CTC/RNNT scoring. Its `.gitignore` excludes `data/` and `results/`.
+- `research/audio_classifier/` — speech/music/noise data prep, AST embedding extraction, head training and evaluation (`eval_clips.py`, `make_test_clips.py`, `train_eval.py`). Its `.gitignore` excludes `data/`, `features/`, `models/`, `checkpoints/`, `runs/` and audio/video files.
+- `research/highlight_model/` — CLIP highlight scoring and temporal-smoothing experiments on QVHighlights (including `confirm_test.py` official test evaluation and negative results in its README). Its `.gitignore` excludes `data/`, `features/` and `*.tar.gz`.
+
+**Datasets, model weights, trained checkpoints and benchmark results are never committed.** Root `.gitignore` also ignores `.env`, `.venv*/`, `.cache/`, `*.mp4`, `*.wav`, `*.npz`, `*.index.json`, `*.srt` and `/results/` so local media, caches, sidecars and keys stay out of git.
+
+## Licences and data
+
+- **Code licence**: this repository has **no `LICENSE` file yet** (`no licence file yet` — only dependency notes in [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md)). No licence is granted by default copyright until a licence file is added; ask the maintainer before redistributing or building commercial products on this code. A licence file is intentionally not invented here.
+- **Third-party datasets and models** (check the official dataset/model pages for current terms before downloading, using or redistributing):
+  - **FLEURS** (`te_in`, `hi_in`, `en_us` test splits used by the ASR benchmark): **CC-BY** (Creative Commons Attribution).
+  - **IndicConformer** (`ai4bharat/indic-conformer-600m-multilingual`): **MIT** licence for the model repo; access on Hugging Face is **gated** (accept terms + log in; weights themselves are downloaded to your HF cache, never committed here).
+  - **QVHighlights**: **non-commercial** research data only — do not use models/data trained or evaluated on it for commercial purposes.
+  - **faster-whisper / Whisper weights**: `docs/DEPENDENCY_LICENSES.md` lists faster-whisper as MIT but marks its status **`verify`** (confirm the package and the model weights' terms on their upstream pages).
+  - **ffmpeg / libx264**: `docs/DEPENDENCY_LICENSES.md` notes ffmpeg is "LGPL or GPL, with **libx264 making it GPL**" (status **`verify`**). The ffmpeg build used for verification here reports `--enable-gpl` and `--enable-libx264` in `ffmpeg -version` — check your own `ffmpeg -version` build flags before distributing binaries or hosted services.
+  - **Other audited dependencies**: OpenCV (Apache-2.0) and MediaPipe / BlazeFace `.tflite` (Apache-2.0) are marked `seen` in `docs/DEPENDENCY_LICENSES.md`; core packages (`pydantic`, `FastAPI`, `uvicorn`) are listed there as `not yet checked` — read the table before shipping. Research scripts also discuss datasets such as MUSAN/LibriSpeech listed as CC BY 4.0 (`confirm` on SLR pages) — never commit or redistribute raw datasets.
+
+## Roadmap
+
+All five items below are **planned, not built** — none of them exists in the current code:
+
+1. **Language router** *(planned, not built)* — automatically route mixed-language audio chunks to the best ASR engine/model per segment instead of one fixed `--language` for local/Indic runs or a fixed allowlist for Groq.
+2. **Animated captions** *(planned, not built)* — word-level highlight/pop-in caption styling and motion; today captions are static timed SRT cues (burned in or sidecar).
+3. **Punch-in** *(planned, not built)* — automatic zoom/punch-in moments on emphasis or chosen beats; today crops are static per clip.
+4. **MCP server** *(planned, not built)* — expose the typed tool registry over the Model Context Protocol so external MCP clients can plan and apply edits; today callers use Python imports, the two CLIs, the FastAPI HTTP routes or the Gradio UI.
+5. **Hosted demo** *(planned, not built)* — a public live URL behind the placeholder comment at the top of this README (plus hosted Gradio Space wiring); today `site/` and `space/` run locally.
