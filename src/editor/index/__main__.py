@@ -17,9 +17,11 @@ import sys
 from pathlib import Path
 
 from ..cli_errors import friendly_error_message
+from ..errors import AsrError
 from .asr import FasterWhisperTranscriber
 from .asr_groq import GroqTranscriber
 from .asr_indic import IndicTranscriber
+from .asr_router import RouterTranscriber, _validate_languages
 from .pipeline import build_index
 
 
@@ -36,16 +38,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--languages", default=None,
-        help="groq engine: comma-separated ISO codes allowed for detected speech, e.g. te,hi,en",
+        help="groq/router engine: comma-separated ISO codes, e.g. te,hi,en (router needs >=2: te,hi,en)",
     )
-    parser.add_argument("--engine", default="local", choices=["local", "groq", "indic"],
+    parser.add_argument("--engine", default="local", choices=["local", "groq", "indic", "router"],
                         help="local = faster-whisper on this PC; groq = hosted Whisper (free tier); "
-                             "indic = IndicConformer in .venv-indic (te/hi only, one language per file)")
+                             "indic = IndicConformer in .venv-indic (te/hi only, one language per file); "
+                             "router = per-segment LID + IndicConformer(te/hi) + faster-whisper(en)")
     parser.add_argument("--indic-python", default=None, metavar="PATH",
-                        help="indic engine: path to .venv-indic python (default: EDITOR_INDIC_PYTHON "
+                        help="indic/router engine: path to .venv-indic python (default: EDITOR_INDIC_PYTHON "
                              "or ./.venv-indic/Scripts/python.exe)")
     parser.add_argument("--decoder", choices=["ctc", "rnnt"], default="ctc",
-                        help="indic engine: IndicConformer decoding head (default: ctc)")
+                        help="indic/router engine: IndicConformer decoding head (default: ctc)")
+    parser.add_argument("--lid-model", default="small", metavar="MODEL",
+                        help="router engine: faster-whisper model name for language ID (default: small)")
+    parser.add_argument("--lid-min-conf", type=float, default=0.6, metavar="CONF",
+                        help="router engine: min LID confidence before smoothing fallback (default: 0.6)")
     parser.add_argument(
         "--verify-model", default=None, metavar="MODEL",
         help="groq engine: second free model for word agreement, e.g. whisper-large-v3-turbo",
@@ -177,6 +184,29 @@ def _build_indic_transcriber(args: argparse.Namespace):
         raise _CliExit(2) from None
 
 
+def _parse_router_languages(raw: str | None) -> list[str]:
+    return [code.strip().lower() for code in (raw or "").split(",") if code.strip()]
+
+
+def _build_router_transcriber(args: argparse.Namespace):
+    try:
+        languages = _parse_router_languages(args.languages)
+        _validate_languages(tuple(languages))
+        if not args.asr:
+            return None
+        return RouterTranscriber(
+            languages=languages,
+            decoder=args.decoder,
+            python=args.indic_python,
+            lid_model=args.lid_model,
+            min_conf=args.lid_min_conf,
+            english_model=args.model,
+        )
+    except (ValueError, AsrError) as exc:
+        print(f"router ASR error: {exc}", file=sys.stderr)
+        raise _CliExit(2) from None
+
+
 def _groq_chunk_s(chunk_s_arg: float | None, languages: list[str] | None) -> float | None:
     if chunk_s_arg == 0:
         return None  # explicitly one request
@@ -221,6 +251,8 @@ def _build_transcriber(args: argparse.Namespace):
     """Return (transcriber or None, groq cache extras or None)."""
     if args.engine == "indic":
         return _build_indic_transcriber(args), None
+    if args.engine == "router":
+        return _build_router_transcriber(args), None
     if args.asr and args.engine == "groq":
         return _build_groq_transcriber(args)
     if args.asr:
@@ -277,6 +309,16 @@ def _build_cache_params(
             asr_params.update({
                 "engine": "indic", "decoder": args.decoder, "language": args.language,
                 "model": "indic-conformer-600m-multilingual",
+            })
+        elif args.asr and args.engine == "router":
+            asr_params.update({
+                "engine": "router",
+                "languages": sorted(_parse_router_languages(args.languages)),
+                "decoder": args.decoder,
+                "lid_model": args.lid_model,
+                "lid_min_conf": args.lid_min_conf,
+                "model": "indic-conformer-600m-multilingual",
+                "english_model": args.model,
             })
         else:
             asr_params.update({
@@ -457,6 +499,8 @@ def _run(args: argparse.Namespace) -> int:
     index = _run_build_index(
         args, transcriber, classifier, cache_mod, cache_params, visual_job
     )
+    if transcriber is not None and hasattr(transcriber, "last_lang_segments"):
+        index.lang_segments = list(transcriber.last_lang_segments or [])
     _apply_supplied_transcript(index, supplied)
     _warn_transcript_gap(index)
     _add_faces(args, index, cache_mod)

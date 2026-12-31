@@ -36,6 +36,14 @@ class AudioClass(Span):
     conf: float = Field(default=0.0, ge=0, le=1)
 
 
+class LangSpan(Span):
+    """A time span labelled with a routed ASR language and engine."""
+
+    lang: str
+    conf: float = Field(default=0.0, ge=0, le=1)
+    engine: str  # "indic-ctc" | "indic-rnnt" | "whisper"
+
+
 class Segment(Span):
     """A sentence-sized stretch of speech, scored for how well it would work in a short reel."""
 
@@ -82,6 +90,7 @@ class MediaIndex(BaseModel):
     face_tracks: list[FaceTrack] = Field(default_factory=list)
     highlights: list[Segment] = Field(default_factory=list)
     main_points: list[MainPoint] = Field(default_factory=list)
+    lang_segments: list[LangSpan] = Field(default_factory=list)
 
     def face_samples(self, start: float, end: float) -> list[Face]:
         """Face samples inside a source range, preferring tracked points.
