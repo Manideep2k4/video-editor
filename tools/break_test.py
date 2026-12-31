@@ -98,13 +98,13 @@ def tail_line(text: str, limit: int = 180) -> str:
 def error_line(stderr: str, limit: int = 180) -> str:
     lines = [ln for ln in stderr.splitlines() if ln.strip()]
     for ln in reversed(lines):
-        if re.match(r"^(error|config error|indic ASR error|transcript error)\b", ln.strip()):
+        if re.match(r"^(error|config error|indic ASR error|router ASR error|transcript error)\b", ln.strip()):
             return one_line(ln.strip(), limit)
     return tail_line(stderr, limit)
 
 
 _HANDLED_ERR_RE = re.compile(
-    r"^(error: |config error: |indic ASR error: |transcript error: |--engine indic requires)"
+    r"^(error: |config error: |indic ASR error: |router ASR error: |transcript error: |--engine indic requires)"
 )
 
 
@@ -671,6 +671,24 @@ def run_fake_cases(work: Path, pythonpath_dir: Path, env: dict[str, str], run_cw
         cls,
         one_line(f"exit {pr.rc}, {hint_note}: {error_line(pr.stderr, 130)}", 255),
     ))
+
+    # --- 4b. router bad language configs (real CLI subprocess; no models needed) ---
+    for label, langs in (
+        ("fake: router --languages te (too few)", "te"),
+        ("fake: router --languages te,xx (unsupported)", "te,xx"),
+    ):
+        out = work / "fakes" / f"router_bad_{re.sub('[^a-z0-9]+', '_', langs)}.json"
+        pr = run_process(
+            [
+                sys.executable, "-m", "editor.index", str(fx_audio), "--asr", "--engine", "router",
+                "--languages", langs, "--no-cache", "-o", str(out),
+            ],
+            env, run_cwd, work / "logs" / f"fake_router_{re.sub('[^a-z0-9]+', '_', langs)}",
+        )
+        cls = classify_process(pr.rc, pr.stdout, pr.stderr, pr.timed_out)
+        n_err_lines = len([ln for ln in pr.stderr.splitlines() if ln.strip()])
+        hint_note = "one-line stderr" if n_err_lines == 1 else f"NOT one-line stderr ({n_err_lines} lines)"
+        on_row(Row(label, cls, one_line(f"exit {pr.rc}, {hint_note}: {error_line(pr.stderr, 130)}", 255)))
 
     # --- 5. worker crash (IndicTranscriber worker_cmd fake exiting non-zero) ---
     try:
