@@ -187,31 +187,22 @@ class IndicTranscriber:
         self.python = _resolve_python(python, self.worker_cmd)
         self.timeout = 3600.0
 
-    def transcribe(self, path: str) -> list[Word]:
-        audio = vad._decode_audio(str(path))  # 16 kHz mono float32 (same helper VAD uses)
-        sr = vad.SAMPLE_RATE
-        audio_s = len(audio) / float(sr) if len(audio) else None
-        spans = vad.detect_speech_spans(str(path))
-        pieces = _plan_pieces(spans, audio_s)
-        if not pieces:
+    def transcribe_pieces(
+        self, wav_paths: list[str], windows: list[tuple[float, float]]
+    ) -> list[Word]:
+        """Transcribe pre-cut wav pieces and map words back to their source windows.
+
+        `wav_paths` and `windows` must be the same length. Temp manifest files are
+        written next to the pieces and cleaned up; the piece wavs themselves are
+        left to the caller (who owns their temp directory).
+        """
+        if len(wav_paths) != len(windows):
+            raise ValueError("wav_paths and windows must have the same length")
+        if not wav_paths:
             return []
 
-        tmp_dir = Path(tempfile.mkdtemp(prefix="editor_indic_"))
+        tmp_dir = Path(tempfile.mkdtemp(prefix="editor_indic_manifest_"))
         try:
-            wav_paths: list[str] = []
-            windows: list[tuple[float, float]] = []
-            for i, (s, e) in enumerate(pieces):
-                start_idx = max(0, round(s * sr))
-                end_idx = min(len(audio), round(e * sr))
-                if end_idx <= start_idx:
-                    continue
-                wav_path = tmp_dir / f"piece_{i:04d}.wav"
-                _write_piece_wav(wav_path, audio[start_idx:end_idx], sr)
-                wav_paths.append(str(wav_path))
-                windows.append((s, e))
-            if not wav_paths:
-                return []
-
             cmd = (
                 list(self.worker_cmd)
                 if self.worker_cmd is not None
@@ -282,5 +273,33 @@ class IndicTranscriber:
                 words.extend(_words_for_text(text, s, e, self.language))
             words.sort(key=lambda w: (w.s, w.e))
             return words
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def transcribe(self, path: str) -> list[Word]:
+        audio = vad._decode_audio(str(path))  # 16 kHz mono float32 (same helper VAD uses)
+        sr = vad.SAMPLE_RATE
+        audio_s = len(audio) / float(sr) if len(audio) else None
+        spans = vad.detect_speech_spans(str(path))
+        pieces = _plan_pieces(spans, audio_s)
+        if not pieces:
+            return []
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix="editor_indic_"))
+        try:
+            wav_paths: list[str] = []
+            windows: list[tuple[float, float]] = []
+            for i, (s, e) in enumerate(pieces):
+                start_idx = max(0, round(s * sr))
+                end_idx = min(len(audio), round(e * sr))
+                if end_idx <= start_idx:
+                    continue
+                wav_path = tmp_dir / f"piece_{i:04d}.wav"
+                _write_piece_wav(wav_path, audio[start_idx:end_idx], sr)
+                wav_paths.append(str(wav_path))
+                windows.append((s, e))
+            if not wav_paths:
+                return []
+            return self.transcribe_pieces(wav_paths, windows)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
